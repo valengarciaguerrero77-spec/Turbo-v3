@@ -1,0 +1,3543 @@
+name: Compilar Turbo
+
+# Turbo v2.0 - Game Booster con Shizuku
+# Evolución de la v1.1: mismo paquete (com.ejemplo.turbo), mismas funciones y nuevas herramientas.
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Crear proyecto
+        run: |
+          mkdir -p app \
+            app/src/main \
+            app/src/main/aidl/com/ejemplo/turbo \
+            app/src/main/java/com/ejemplo/turbo \
+            app/src/main/java/com/ejemplo/turbo/core \
+            app/src/main/java/com/ejemplo/turbo/shizuku \
+            app/src/main/java/com/ejemplo/turbo/ui \
+            app/src/main/res/drawable \
+            app/src/main/res/drawable-v26 \
+            app/src/main/res/values
+
+          # ---------- settings.gradle.kts ----------
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "Turbo"
+          include(":app")
+          EOF
+
+          # ---------- build.gradle.kts ----------
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.7.3" apply false
+              id("org.jetbrains.kotlin.android") version "2.1.0" apply false
+              id("org.jetbrains.kotlin.plugin.compose") version "2.1.0" apply false
+          }
+          EOF
+
+          # ---------- gradle.properties ----------
+          cat > gradle.properties <<'EOF'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx3072m
+          kotlin.code.style=official
+          EOF
+
+          # ---------- app/build.gradle.kts ----------
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+              id("org.jetbrains.kotlin.plugin.compose")
+          }
+          android {
+              namespace = "com.ejemplo.turbo"
+              compileSdk = 35
+              defaultConfig {
+                  applicationId = "com.ejemplo.turbo"
+                  minSdk = 24
+                  targetSdk = 35
+                  versionCode = 3
+                  versionName = "2.0"
+              }
+              buildFeatures {
+                  compose = true
+                  aidl = true
+                  buildConfig = true
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          dependencies {
+              // Shizuku (mismas versiones que la v1.1)
+              implementation("dev.rikka.shizuku:api:13.1.5")
+              implementation("dev.rikka.shizuku:provider:13.1.5")
+
+              // Jetpack Compose
+              implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+              implementation("androidx.compose.ui:ui")
+              implementation("androidx.compose.foundation:foundation")
+              implementation("androidx.compose.material3:material3")
+              implementation("androidx.compose.material:material-icons-extended")
+              implementation("androidx.activity:activity-compose:1.9.3")
+              implementation("androidx.core:core-ktx:1.15.0")
+              implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+          }
+          EOF
+
+          # ---------- app/src/main/AndroidManifest.xml ----------
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+              xmlns:tools="http://schemas.android.com/tools">
+
+              <!-- Permisos mínimos -->
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+              <!-- Acceso de uso: lo concede el usuario (o Shizuku vía appops) para detectar el juego en primer plano -->
+              <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
+                  tools:ignore="ProtectedPermissions" />
+
+              <!-- Visibilidad de paquetes sin QUERY_ALL_PACKAGES -->
+              <queries>
+                  <package android:name="moe.shizuku.privileged.api" />
+                  <intent>
+                      <action android:name="android.intent.action.MAIN" />
+                      <category android:name="android.intent.category.LAUNCHER" />
+                  </intent>
+              </queries>
+
+              <application
+                  android:name=".TurboApplication"
+                  android:label="Turbo"
+                  android:icon="@drawable/ic_launcher"
+                  android:roundIcon="@drawable/ic_launcher"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+
+                  <provider
+                      android:name="rikka.shizuku.ShizukuProvider"
+                      android:authorities="${applicationId}.shizuku"
+                      android:multiprocess="false"
+                      android:enabled="true"
+                      android:exported="true"
+                      android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:windowSoftInputMode="adjustResize"
+                      android:configChanges="density|screenSize|smallestScreenSize|screenLayout|orientation|uiMode|keyboard|keyboardHidden|fontScale">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <service
+                      android:name=".core.GameWatcherService"
+                      android:exported="false"
+                      android:foregroundServiceType="specialUse">
+                      <property
+                          android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                          android:value="Detecta el juego en primer plano para aplicar y revertir su perfil de pantalla" />
+                  </service>
+              </application>
+          </manifest>
+          EOF
+
+          # ---------- app/src/main/aidl/com/ejemplo/turbo/IShellService.aidl ----------
+          cat > app/src/main/aidl/com/ejemplo/turbo/IShellService.aidl <<'EOF'
+          package com.ejemplo.turbo;
+
+          // Servicio que Shizuku ejecuta con permisos de shell (ADB). API oficial: UserService.
+          interface IShellService {
+              // Código reservado por Shizuku para destruir el servicio
+              void destroy() = 16777114;
+              String exec(String cmd) = 1;
+          }
+          EOF
+
+          # ---------- app/src/main/java/com/ejemplo/turbo/MainActivity.kt ----------
+          cat > app/src/main/java/com/ejemplo/turbo/MainActivity.kt <<'EOF'
+          package com.ejemplo.turbo
+
+          import android.os.Bundle
+          import androidx.activity.ComponentActivity
+          import androidx.activity.compose.setContent
+          import androidx.activity.enableEdgeToEdge
+          import androidx.compose.animation.AnimatedContent
+          import androidx.compose.animation.AnimatedVisibility
+          import androidx.compose.animation.core.tween
+          import androidx.compose.animation.fadeIn
+          import androidx.compose.animation.fadeOut
+          import androidx.compose.animation.slideInHorizontally
+          import androidx.compose.animation.togetherWith
+          import androidx.compose.foundation.layout.Box
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.rounded.Build
+          import androidx.compose.material.icons.rounded.Home
+          import androidx.compose.material.icons.rounded.Settings
+          import androidx.compose.material.icons.rounded.Speed
+          import androidx.compose.material.icons.rounded.SportsEsports
+          import androidx.compose.material3.AlertDialog
+          import androidx.compose.material3.Icon
+          import androidx.compose.material3.LinearProgressIndicator
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.NavigationBar
+          import androidx.compose.material3.NavigationBarItem
+          import androidx.compose.material3.Scaffold
+          import androidx.compose.material3.SnackbarHost
+          import androidx.compose.material3.SnackbarHostState
+          import androidx.compose.material3.Text
+          import androidx.compose.material3.TextButton
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.LaunchedEffect
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableIntStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.saveable.rememberSaveable
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.graphics.vector.ImageVector
+          import com.ejemplo.turbo.core.Actions
+          import com.ejemplo.turbo.core.GameWatcherService
+          import com.ejemplo.turbo.core.L
+          import com.ejemplo.turbo.core.Store
+          import com.ejemplo.turbo.shizuku.ShizukuManager
+          import com.ejemplo.turbo.ui.GamesScreen
+          import com.ejemplo.turbo.ui.HomeScreen
+          import com.ejemplo.turbo.ui.PerformanceScreen
+          import com.ejemplo.turbo.ui.SettingsScreen
+          import com.ejemplo.turbo.ui.ToolsScreen
+          import com.ejemplo.turbo.ui.TurboTheme
+          import kotlinx.coroutines.delay
+
+          class MainActivity : ComponentActivity() {
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  enableEdgeToEdge()
+                  super.onCreate(savedInstanceState)
+                  setContent { TurboTheme { AppRoot() } }
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  ShizukuManager.refresh()
+                  // Si la automatización estaba activa (p. ej. tras reiniciar), vuelve a iniciar el servicio
+                  if (Store.automation && ShizukuManager.state == ShizukuManager.State.READY &&
+                      GameWatcherService.hasUsageAccess(this)) {
+                      runCatching { GameWatcherService.start(this) }
+                  }
+              }
+          }
+
+          private data class Tab(val label: () -> String, val icon: ImageVector)
+
+          @Composable
+          private fun AppRoot() {
+              var tab by rememberSaveable { mutableIntStateOf(0) }
+              val snack = remember { SnackbarHostState() }
+              val tabs = listOf(
+                  Tab({ L("Inicio", "Home") }, Icons.Rounded.Home),
+                  Tab({ L("Rendimiento", "Performance") }, Icons.Rounded.Speed),
+                  Tab({ L("Juegos", "Games") }, Icons.Rounded.SportsEsports),
+                  Tab({ L("Herramientas", "Tools") }, Icons.Rounded.Build),
+                  Tab({ L("Ajustes", "Settings") }, Icons.Rounded.Settings),
+              )
+
+              // Avisos de resultado
+              LaunchedEffect(Actions.message) {
+                  val m = Actions.message ?: return@LaunchedEffect
+                  snack.showSnackbar(m.second)
+                  Actions.message = null
+              }
+              // Recuperación ante fallos: cuando Shizuku esté listo, revierte un cambio que quedó sin confirmar
+              LaunchedEffect(ShizukuManager.state) {
+                  Actions.recoverIfNeeded()
+              }
+
+              Scaffold(
+                  containerColor = MaterialTheme.colorScheme.background,
+                  snackbarHost = { SnackbarHost(snack) },
+                  bottomBar = {
+                      NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                          tabs.forEachIndexed { i, t ->
+                              NavigationBarItem(
+                                  selected = tab == i,
+                                  onClick = { tab = i },
+                                  icon = { Icon(t.icon, null) },
+                                  label = { Text(t.label(), maxLines = 1) },
+                              )
+                          }
+                      }
+                  },
+              ) { pad ->
+                  Column(Modifier.fillMaxSize().padding(pad)) {
+                      AnimatedVisibility(Actions.busy != null) {
+                          LinearProgressIndicator(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.secondary)
+                      }
+                      Box(Modifier.fillMaxSize()) {
+                          AnimatedContent(
+                              targetState = tab,
+                              transitionSpec = {
+                                  val dir = if (targetState > initialState) 1 else -1
+                                  (fadeIn(tween(220)) + slideInHorizontally(tween(260)) { it / 8 * dir }) togetherWith fadeOut(tween(140))
+                              },
+                              label = "tabs",
+                          ) { t ->
+                              when (t) {
+                                  0 -> HomeScreen(goTo = { tab = it })
+                                  1 -> PerformanceScreen()
+                                  2 -> GamesScreen()
+                                  3 -> ToolsScreen()
+                                  else -> SettingsScreen()
+                              }
+                          }
+                      }
+                  }
+              }
+
+              if (Actions.confirmPending) RevertCountdownDialog()
+          }
+
+          /** Diálogo "¿Se ve bien?" con reversión automática a los 15 s (funcionalidad de la v1.1). */
+          @Composable
+          private fun RevertCountdownDialog() {
+              var secs by remember { mutableIntStateOf(15) }
+              LaunchedEffect(Unit) {
+                  while (secs > 0) { delay(1000); secs-- }
+                  Actions.revert(auto = true)
+              }
+              AlertDialog(
+                  onDismissRequest = {},
+                  title = { Text(L("¿Se ve bien?", "Looks good?")) },
+                  text = { Text(L("Se restaurará en $secs s", "Will restore in $secs s")) },
+                  confirmButton = { TextButton(onClick = { Actions.keep() }) { Text(L("Mantener", "Keep")) } },
+                  dismissButton = { TextButton(onClick = { Actions.revert(auto = false) }) { Text(L("Restaurar ya", "Restore now")) } },
+              )
+          }
+          EOF
+
+          # ---------- app/src/main/java/com/ejemplo/turbo/TurboApplication.kt ----------
+          cat > app/src/main/java/com/ejemplo/turbo/TurboApplication.kt <<'EOF'
+          package com.ejemplo.turbo
+
+          import android.app.Application
+          import com.ejemplo.turbo.core.GameWatcherService
+          import com.ejemplo.turbo.core.Store
+          import com.ejemplo.turbo.core.Tweaks
+          import com.ejemplo.turbo.shizuku.ShizukuManager
+
+          class TurboApplication : Application() {
+              override fun onCreate() {
+                  super.onCreate()
+                  Store.init(this)
+                  Tweaks.init(this)
+                  ShizukuManager.init(this)
+                  GameWatcherService.createChannels(this)
+              }
+          }
+          EOF
+
+          # ---------- app/src/main/java/com/ejemplo/turbo/core/Actions.kt ----------
+          cat > app/src/main/java/com/ejemplo/turbo/core/Actions.kt <<'EOF'
+          package com.ejemplo.turbo.core
+
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.setValue
+          import com.ejemplo.turbo.shizuku.ShizukuManager
+          import kotlinx.coroutines.CoroutineScope
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.SupervisorJob
+          import kotlinx.coroutines.launch
+
+          /**
+           * Ejecutor central de acciones (equivale a exec() de la v1.1):
+           * comprueba Shizuku, ejecuta en segundo plano, registra en el historial
+           * y, si la acción cambia la pantalla, abre el diálogo "¿Se ve bien?" con reversión automática.
+           */
+          object Actions {
+              val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+              var busy by mutableStateOf<String?>(null)
+                  private set
+              /** Último resultado: (ok, mensaje). La UI lo muestra como aviso. */
+              var message by mutableStateOf<Pair<Boolean, String>?>(null)
+              /** Diálogo de confirmación con cuenta atrás activo. */
+              var confirmPending by mutableStateOf(false)
+                  private set
+
+              fun show(ok: Boolean, text: String) { message = ok to text }
+
+              fun run(title: String, confirm: Boolean = false, onOk: (() -> Unit)? = null, block: suspend () -> String) {
+                  if (ShizukuManager.state != ShizukuManager.State.READY) {
+                      show(false, L("Primero conecta Shizuku", "Connect Shizuku first")); return
+                  }
+                  if (busy != null) {
+                      show(false, L("Espera a que termine: $busy", "Wait for: $busy")); return
+                  }
+                  busy = title
+                  scope.launch {
+                      val r = runCatching { block() }
+                      busy = null
+                      val ok = r.isSuccess
+                      val text = r.getOrElse { it.message ?: it.toString() }
+                      Store.addHistory(title, text, ok)
+                      show(ok, (if (ok) "✅ " else "❌ ") + title + (if (text.isNotBlank()) "\n$text" else ""))
+                      if (ok) {
+                          onOk?.invoke()
+                          if (confirm) {
+                              Store.setPendingConfirm(true)
+                              confirmPending = true
+                          }
+                      }
+                  }
+              }
+
+              fun keep() {
+                  confirmPending = false
+                  Store.setPendingConfirm(false)
+              }
+
+              fun revert(auto: Boolean) {
+                  confirmPending = false
+                  Store.setPendingConfirm(false)
+                  run(if (auto) L("Restauración automática", "Automatic restore") else L("Restaurar", "Restore")) {
+                      Tweaks.restoreAll()
+                  }
+              }
+
+              /** Si la app se cerró durante la cuenta atrás, revierte al volver (recuperación ante fallos). */
+              fun recoverIfNeeded() {
+                  if (!confirmPending && Store.pendingConfirm() && ShizukuManager.state == ShizukuManager.State.READY) {
+                      Store.setPendingConfirm(false)
+                      run(L("Recuperación: cambio sin confirmar revertido", "Recovery: unconfirmed change reverted")) {
+                          Tweaks.restoreAll()
+                      }
+                  }
+              }
+          }
+          EOF
+
+          # ---------- app/src/main/java/com/ejemplo/turbo/core/GameWatcherService.kt ----------
+          cat > app/src/main/java/com/ejemplo/turbo/core/GameWatcherService.kt <<'EOF'
+          package com.ejemplo.turbo.core
+
+          import android.Manifest
+          import android.app.AppOpsManager
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.PendingIntent
+          import android.app.Service
+          import android.app.usage.UsageEvents
+          import android.app.usage.UsageStatsManager
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.content.pm.ServiceInfo
+          import android.os.Build
+          import android.os.IBinder
+          import android.os.Process
+          import com.ejemplo.turbo.MainActivity
+          import com.ejemplo.turbo.shizuku.ShizukuManager
+          import kotlinx.coroutines.CoroutineScope
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.Job
+          import kotlinx.coroutines.SupervisorJob
+          import kotlinx.coroutines.cancel
+          import kotlinx.coroutines.delay
+          import kotlinx.coroutines.isActive
+          import kotlinx.coroutines.launch
+          import kotlinx.coroutines.withContext
+
+          /**
+           * Automatización: detecta qué app está en primer plano (UsageStatsManager, API oficial)
+           * y aplica el perfil del juego al abrirlo; al salir del juego, restaura los valores.
+           * Solo corre si el usuario activa la automatización. Consulta cada 2 s, sin wakelocks.
+           */
+          class GameWatcherService : Service() {
+
+              private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+              private var job: Job? = null
+
+              override fun onBind(intent: Intent?): IBinder? = null
+
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  createChannels(this)
+                  val n = buildNotification(this, L("Vigilando tus juegos", "Watching your games"),
+                      L("Se aplicará el perfil al abrir un juego de tu biblioteca", "Profiles apply when a library game opens"), ongoing = true)
+                  if (Build.VERSION.SDK_INT >= 34) {
+                      startForeground(ID_ONGOING, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                  } else {
+                      startForeground(ID_ONGOING, n)
+                  }
+                  if (!Store.automation || !hasUsageAccess(this)) {
+                      stopSelf(); return START_NOT_STICKY
+                  }
+                  if (job == null) job = scope.launch { loop() }
+                  return START_STICKY
+              }
+
+              override fun onDestroy() {
+                  scope.cancel()
+                  super.onDestroy()
+              }
+
+              private suspend fun loop() {
+                  val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+                  var since = System.currentTimeMillis() - 10_000
+                  var foreground: String? = null
+                  var away = 0
+                  while (scope.isActive) {
+                      val now = System.currentTimeMillis()
+                      runCatching {
+                          val events = usm.queryEvents(since, now)
+                          val e = UsageEvents.Event()
+                          while (events.hasNextEvent()) {
+                              events.getNextEvent(e)
+                              if (e.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) foreground = e.packageName
+                          }
+                      }
+                      since = now
+                      away = withContext(Dispatchers.Main) { handle(foreground, away) }
+                      delay(2000)
+                  }
+              }
+
+              /** Devuelve el nuevo contador de "fuera del juego". */
+              private fun handle(pkg: String?, away: Int): Int {
+                  if (pkg == null) return away
+                  if (pkg == packageName || pkg == "com.android.systemui" || pkg == ShizukuManager.SHIZUKU_PKG) return away
+                  if (ShizukuManager.state != ShizukuManager.State.READY || Actions.busy != null) return away
+
+                  val active = Store.activeGame
+                  val profile = Store.gameProfiles[pkg]
+                  if (profile != null && profile.auto && pkg != active) {
+                      val label = Games.label(this, pkg)
+                      Store.startSession(pkg, label)
+                      Store.markUsed(pkg)
+                      Actions.run(L("Perfil automático: $label", "Auto profile: $label")) { Tweaks.apply(profile, keepPkg = pkg) }
+                      if (Store.notifyOnApply) post(L("Perfil aplicado", "Profile applied"), label)
+                      return 0
+                  }
+                  if (active != null && pkg != active) {
+                      // Dos lecturas seguidas fuera del juego (≈4 s) para evitar falsos cambios
+                      if (away + 1 >= 2) {
+                          val label = Store.activeLabel ?: active
+                          Actions.run(L("Fin de sesión: $label", "Session ended: $label")) { Tweaks.restoreAll() }
+                          if (Store.notifyOnApply) post(L("Ajustes restaurados", "Settings restored"), label)
+                          return 0
+                      }
+                      return away + 1
+                  }
+                  return 0
+              }
+
+              private fun post(title: String, text: String) {
+                  if (Build.VERSION.SDK_INT >= 33 &&
+                      checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+                  val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                  nm.notify(ID_EVENT, buildNotification(this, title, text, ongoing = false))
+              }
+
+              companion object {
+                  private const val CH_WATCH = "watch"
+                  private const val CH_EVENTS = "events"
+                  private const val ID_ONGOING = 1
+                  private const val ID_EVENT = 2
+
+                  fun createChannels(ctx: Context) {
+                      if (Build.VERSION.SDK_INT < 26) return
+                      val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                      nm.createNotificationChannel(NotificationChannel(CH_WATCH, L("Automatización", "Automation"), NotificationManager.IMPORTANCE_MIN))
+                      nm.createNotificationChannel(NotificationChannel(CH_EVENTS, L("Perfiles aplicados", "Applied profiles"), NotificationManager.IMPORTANCE_LOW))
+                  }
+
+                  fun buildNotification(ctx: Context, title: String, text: String, ongoing: Boolean): Notification {
+                      val pi = PendingIntent.getActivity(
+                          ctx, 0, Intent(ctx, MainActivity::class.java),
+                          PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                      )
+                      val b = if (Build.VERSION.SDK_INT >= 26) {
+                          Notification.Builder(ctx, if (ongoing) CH_WATCH else CH_EVENTS)
+                      } else {
+                          Notification.Builder(ctx)
+                      }
+                      return b.setSmallIcon(com.ejemplo.turbo.R.drawable.ic_launcher_fg)
+                          .setContentTitle(title)
+                          .setContentText(text)
+                          .setContentIntent(pi)
+                          .setOngoing(ongoing)
+                          .setAutoCancel(!ongoing)
+                          .build()
+                  }
+
+                  fun hasUsageAccess(ctx: Context): Boolean {
+                      val ops = ctx.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+                      val mode = if (Build.VERSION.SDK_INT >= 29) {
+                          ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName)
+                      } else {
+                          ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName)
+                      }
+                      return mode == AppOpsManager.MODE_ALLOWED
+                  }
+
+                  fun start(ctx: Context) {
+                      val i = Intent(ctx, GameWatcherService::class.java)
+                      if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
+                  }
+
+                  fun stop(ctx: Context) {
+                      ctx.stopService(Intent(ctx, GameWatcherService::class.java))
+                  }
+              }
+          }
+          EOF
+
+          # ---------- app/src/main/java/com/ejemplo/turbo/core/Games.kt ----------
+          cat > app/src/main/java/com/ejemplo/turbo/core/Games.kt <<'EOF'
+          package com.ejemplo.turbo.core
+
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.ApplicationInfo
+          import android.content.pm.PackageManager
+          import android.os.Build
+          import android.util.LruCache
+          import androidx.compose.ui.graphics.ImageBitmap
+          import androidx.compose.ui.graphics.asImageBitmap
+          import androidx.core.graphics.drawable.toBitmap
+
+          data class AppEntry(val pkg: String, val label: String, val isGame: Boolean)
+
+          /** Biblioteca de juegos: detección, iconos y lanzamiento. */
+          object Games {
+
+              /** Paquetes conocidos que a veces no se declaran como juego. */
+              private val knownGames = setOf(
+                  "com.dts.freefireth", "com.dts.freefiremax",
+                  "com.netease.newspike",            // Blood Strike
+                  "com.mojang.minecraftpe",
+                  "com.activision.callofduty.shooter", "com.tencent.ig", "com.pubg.imobile",
+                  "com.mobile.legends", "com.supercell.clashroyale", "com.supercell.brawlstars",
+                  "com.roblox.client", "com.miHoYo.GenshinImpact", "com.HoYoverse.hkrpgoversea",
+                  "com.garena.game.codm", "com.epicgames.fortnite",
+              )
+
+              private val icons = LruCache<String, ImageBitmap>(80)
+
+              @Suppress("DEPRECATION")
+              fun isGame(ai: ApplicationInfo): Boolean =
+                  (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && ai.category == ApplicationInfo.CATEGORY_GAME) ||
+                      (ai.flags and ApplicationInfo.FLAG_IS_GAME) != 0 ||
+                      ai.packageName in knownGames
+
+              /** Todas las apps con icono en el launcher (sin QUERY_ALL_PACKAGES). */
+              fun launchable(ctx: Context): List<AppEntry> {
+                  val pm = ctx.packageManager
+                  val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                  val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                      pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
+                  } else {
+                      pm.queryIntentActivities(intent, 0)
+                  }
+                  return list.map { it.activityInfo.applicationInfo }
+                      .distinctBy { it.packageName }
+                      .filter { it.packageName != ctx.packageName }
+                      .map { AppEntry(it.packageName, it.loadLabel(pm).toString(), isGame(it)) }
+                      .sortedBy { it.label.lowercase() }
+              }
+
+              /** Biblioteca = juegos detectados + añadidos a mano − ocultos. */
+              fun library(all: List<AppEntry>): List<AppEntry> =
+                  all.filter { (it.isGame || it.pkg in Store.manualGames) && it.pkg !in Store.hiddenGames }
+                      .sortedWith(compareByDescending<AppEntry> { Store.lastUsed[it.pkg] ?: 0L }.thenBy { it.label.lowercase() })
+
+              fun label(ctx: Context, pkg: String): String = runCatching {
+                  val pm = ctx.packageManager
+                  pm.getApplicationInfo(pkg, 0).loadLabel(pm).toString()
+              }.getOrDefault(pkg)
+
+              fun icon(ctx: Context, pkg: String): ImageBitmap? {
+                  icons.get(pkg)?.let { return it }
+                  return runCatching {
+                      ctx.packageManager.getApplicationIcon(pkg).toBitmap(128, 128).asImageBitmap()
+                  }.getOrNull()?.also { icons.put(pkg, it) }
+              }
+
+              fun launch(ctx: Context, pkg: String): Boolean {
+                  val i = ctx.packageManager.getLaunchIntentForPackage(pkg) ?: return false
+                  i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                  ctx.startActivity(i)
+                  Store.markUsed(pkg)
+                  return true
+              }
+          }
+          EOF
+
+          # ---------- app/src/main/java/com/ejemplo/turbo/core/Lang.kt ----------
+          cat > app/src/main/java/com/ejemplo/turbo/core/Lang.kt <<'EOF'
+          package com.ejemplo.turbo.core
+
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.setValue
+
+          /**
+           * Idioma de la app (es / en). Es estado de Compose: al cambiarlo,
+           * toda la interfaz se vuelve a dibujar con el nuevo idioma.
+           */
+          object Lang {
+              var code by mutableStateOf("es")
+          }
+
+          /** Devuelve el texto en el idioma activo. */
+          fun L(es: String, en: String): String = if (Lang.code == "en") en else es
+          EOF
+
+          # ---------- app/src/main/java/com/ejemplo/turbo/core/Profile.kt ----------
+          cat > app/src/main/java/com/ejemplo/turbo/core/Profile.kt <<'EOF'
+          package com.ejemplo.turbo.core
+
+          import org.json.JSONObject
+
+          /**
+           * Perfil de rendimiento. Se usa tanto para los 3 perfiles globales
+           * (Máximo / Equilibrado / Ahorro) como para los perfiles por juego.
+           */
+          data class Profile(
+              val id: String,
+              val name: String,
+              val emoji: String = "🎮",
+              /** % de la resolución física (50–100). 100 = resolución original del usuario. */
+              val scalePct: Int = 100,
+              /** Resolución personalizada: si los tres son > 0, se ignora scalePct. */
+              val customW: Int = 0,
+              val customH: Int = 0,
+              val customDpi: Int = 0,
+              /** HZ_KEEP = no tocar, HZ_MAX = máximo de la pantalla, o un valor (60, 90, 120…). */
+              val hz: Int = HZ_KEEP,
+              /** ANIM_KEEP = no tocar, o 0 / 0.5 / 1. */
+              val animScale: Float = ANIM_KEEP,
+              /** cmd power set-fixed-performance-mode-enabled (solo si el equipo lo soporta). */
+              val perfMode: Boolean = false,
+              /** am kill-all: libera procesos en caché (seguro, no cierra apps abiertas). */
+              val trimMemory: Boolean = false,
+              /** Fuerza el cierre de apps de terceros (pide confirmación manualmente). */
+              val killBackground: Boolean = false,
+              /** Activa No molestar (prioridad) durante la sesión. */
+              val dnd: Boolean = false,
+              /** Solo perfiles de juego: aplicar automáticamente al abrir el juego. */
+              val auto: Boolean = true,
+          ) {
+              val usesCustomRes: Boolean get() = customW > 0 && customH > 0 && customDpi > 0
+
+              /** Nombre visible (los perfiles integrados se traducen). */
+              fun title(): String = when (id) {
+                  "max" -> L("Máximo rendimiento", "Max performance")
+                  "balanced" -> L("Equilibrado", "Balanced")
+                  "saver" -> L("Ahorro de energía", "Battery saver")
+                  else -> name
+              }
+
+              /** Resumen corto en una línea, para tarjetas. */
+              fun summary(maxHz: Int): String {
+                  val parts = mutableListOf<String>()
+                  parts += when {
+                      usesCustomRes -> "${customW}x$customH · $customDpi dpi"
+                      scalePct >= 100 -> L("Res. original", "Original res.")
+                      else -> L("Res. $scalePct %", "Res. $scalePct %")
+                  }
+                  when (hz) {
+                      HZ_KEEP -> {}
+                      HZ_MAX -> parts += "$maxHz Hz"
+                      else -> parts += "$hz Hz"
+                  }
+                  if (animScale >= 0f) parts += L("Anim. ", "Anim. ") + fmtScale(animScale)
+                  if (perfMode) parts += L("Modo rendimiento", "Perf. mode")
+                  if (killBackground) parts += L("Cierra apps", "Kills apps")
+                  if (dnd) parts += L("No molestar", "DND")
+                  return parts.joinToString(" · ")
+              }
+
+              fun toJson(): JSONObject = JSONObject().apply {
+                  put("id", id); put("name", name); put("emoji", emoji)
+                  put("scalePct", scalePct)
+                  put("customW", customW); put("customH", customH); put("customDpi", customDpi)
+                  put("hz", hz); put("animScale", animScale.toDouble())
+                  put("perfMode", perfMode); put("trimMemory", trimMemory)
+                  put("killBackground", killBackground); put("dnd", dnd); put("auto", auto)
+              }
+
+              companion object {
+                  const val HZ_KEEP = 0
+                  const val HZ_MAX = -1
+                  const val ANIM_KEEP = -1f
+
+                  fun fmtScale(f: Float): String = if (f == 0f) "0" else if (f == 1f) "1x" else "${f}x"
+
+                  fun fromJson(o: JSONObject) = Profile(
+                      id = o.optString("id"),
+                      name = o.optString("name"),
+                      emoji = o.optString("emoji", "🎮"),
+                      scalePct = o.optInt("scalePct", 100).coerceIn(50, 100),
+                      customW = o.optInt("customW", 0),
+                      customH = o.optInt("customH", 0),
+                      customDpi = o.optInt("customDpi", 0),
+                      hz = o.optInt("hz", HZ_KEEP),
+                      animScale = o.optDouble("animScale", -1.0).toFloat(),
+                      perfMode = o.optBoolean("perfMode", false),
+                      trimMemory = o.optBoolean("trimMemory", false),
+                      killBackground = o.optBoolean("killBackground", false),
+                      dnd = o.optBoolean("dnd", false),
+                      auto = o.optBoolean("auto", true),
+                  )
+
+                  /**
+                   * Perfiles integrados. "max" y "balanced" conservan exactamente
+                   * lo que hacían los botones de la v1.1.
+                   */
+                  fun builtIns(): List<Profile> = listOf(
+                      Profile("max", "Máximo rendimiento", "🔥", scalePct = 60, hz = HZ_MAX,
+                          animScale = 0f, perfMode = true, trimMemory = true),
+                      Profile("balanced", "Equilibrado", "⚖️", scalePct = 80, animScale = 0f),
+                      Profile("saver", "Ahorro de energía", "🔋", scalePct = 100, hz = 60,
+                          animScale = 0.5f, trimMemory = true),
+                  )
+
+                  fun builtIn(id: String): Profile? = builtIns().firstOrNull { it.id == id }
+
+                  /** Perfil inicial para un juego nuevo: copia del Equilibrado. */
+                  fun defaultForGame(pkg: String, label: String) =
+                      builtIns()[1].copy(id = "game:$pkg", name = label, emoji = "🎮", auto = true)
+              }
+          }
+          EOF
+
+          # ---------- app/src/main/java/com/ejemplo/turbo/core/Store.kt ----------
+          cat > app/src/main/java/com/ejemplo/turbo/core/Store.kt <<'EOF'
+          package com.ejemplo.turbo.core
+
+          import android.content.Context
+          import android.content.SharedPreferences
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableIntStateOf
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.setValue
+          import org.json.JSONArray
+          import org.json.JSONObject
+
+          data class HistoryEntry(val time: Long, val title: String, val detail: String, val ok: Boolean)
+          data class SavedRes(val name: String, val w: Int, val h: Int, val dpi: Int)
+
+          /**
+           * Almacenamiento persistente (SharedPreferences) expuesto como estado de Compose.
+           * - "originales": mismo archivo que la v1.1 (valores originales antes de modificar).
+           * - "turbo": perfiles, juegos, historial y ajustes de la app.
+           */
+          object Store {
+              private lateinit var sp: SharedPreferences
+              lateinit var originals: SharedPreferences
+                  private set
+
+              var profiles by mutableStateOf(Profile.builtIns())
+                  private set
+              var gameProfiles by mutableStateOf<Map<String, Profile>>(emptyMap())
+                  private set
+              var manualGames by mutableStateOf<Set<String>>(emptySet())
+                  private set
+              var hiddenGames by mutableStateOf<Set<String>>(emptySet())
+                  private set
+              var savedRes by mutableStateOf<List<SavedRes>>(emptyList())
+                  private set
+              var history by mutableStateOf<List<HistoryEntry>>(emptyList())
+                  private set
+              var lastUsed by mutableStateOf<Map<String, Long>>(emptyMap())
+                  private set
+
+              var theme by mutableStateOf("dark")          // dark | light | system
+                  private set
+              var automation by mutableStateOf(false)
+                  private set
+              var notifyOnApply by mutableStateOf(true)
+                  private set
+              var focusKill by mutableStateOf(false)
+                  private set
+              var lastProfileId by mutableStateOf("")
+                  private set
+
+              /** Sesión activa: juego o perfil aplicado que se revertirá al terminar. */
+              var activeGame by mutableStateOf<String?>(null)
+                  private set
+              var activeLabel by mutableStateOf<String?>(null)
+                  private set
+
+              /** Se incrementa tras cada cambio para que la UI vuelva a leer la pantalla. */
+              var displayVersion by mutableIntStateOf(0)
+
+              fun init(ctx: Context) {
+                  sp = ctx.getSharedPreferences("turbo", Context.MODE_PRIVATE)
+                  originals = ctx.getSharedPreferences("originales", Context.MODE_PRIVATE)
+
+                  Lang.code = sp.getString("lang", "es") ?: "es"
+                  theme = sp.getString("theme", "dark") ?: "dark"
+                  automation = sp.getBoolean("automation", false)
+                  notifyOnApply = sp.getBoolean("notify", true)
+                  focusKill = sp.getBoolean("focus_kill", false)
+                  lastProfileId = sp.getString("last_profile", "") ?: ""
+                  activeGame = sp.getString("active_game", null)
+                  activeLabel = sp.getString("active_label", null)
+
+                  val saved = parseProfiles(sp.getString("profiles", null)).associateBy { it.id }
+                  profiles = Profile.builtIns().map { saved[it.id] ?: it }
+                  gameProfiles = parseProfiles(sp.getString("game_profiles", null))
+                      .associateBy { it.id.removePrefix("game:") }
+                  manualGames = sp.getStringSet("manual_games", emptySet())?.toSet() ?: emptySet()
+                  hiddenGames = sp.getStringSet("hidden_games", emptySet())?.toSet() ?: emptySet()
+                  savedRes = runCatching {
+                      val a = JSONArray(sp.getString("saved_res", "[]"))
+                      (0 until a.length()).map { i ->
+                          val o = a.getJSONObject(i)
+                          SavedRes(o.getString("name"), o.getInt("w"), o.getInt("h"), o.getInt("dpi"))
+                      }
+                  }.getOrDefault(emptyList())
+                  history = runCatching {
+                      val a = JSONArray(sp.getString("history", "[]"))
+                      (0 until a.length()).map { i ->
+                          val o = a.getJSONObject(i)
+                          HistoryEntry(o.getLong("t"), o.getString("title"), o.getString("detail"), o.getBoolean("ok"))
+                      }
+                  }.getOrDefault(emptyList())
+                  lastUsed = runCatching {
+                      val o = JSONObject(sp.getString("last_used", "{}") ?: "{}")
+                      o.keys().asSequence().associateWith { o.getLong(it) }
+                  }.getOrDefault(emptyMap())
+              }
+
+              private fun parseProfiles(s: String?): List<Profile> = runCatching {
+                  val a = JSONArray(s ?: "[]")
+                  (0 until a.length()).map { Profile.fromJson(a.getJSONObject(it)) }
+              }.getOrDefault(emptyList())
+
+              private fun profilesJson(list: Collection<Profile>) =
+                  JSONArray().apply { list.forEach { put(it.toJson()) } }.toString()
+
+              // ---------- Perfiles globales ----------
+
+              fun saveProfile(p: Profile) {
+                  profiles = profiles.map { if (it.id == p.id) p else it }
+                  sp.edit().putString("profiles", profilesJson(profiles)).apply()
+              }
+
+              fun resetProfile(id: String) {
+                  Profile.builtIn(id)?.let { saveProfile(it) }
+              }
+
+              fun setLastProfile(id: String) {
+                  lastProfileId = id
+                  sp.edit().putString("last_profile", id).apply()
+              }
+
+              // ---------- Juegos ----------
+
+              fun setGameProfile(pkg: String, p: Profile?) {
+                  gameProfiles = if (p == null) gameProfiles - pkg else gameProfiles + (pkg to p.copy(id = "game:$pkg"))
+                  sp.edit().putString("game_profiles", profilesJson(gameProfiles.values)).apply()
+              }
+
+              fun addManualGame(pkg: String) {
+                  manualGames = manualGames + pkg
+                  hiddenGames = hiddenGames - pkg
+                  sp.edit().putStringSet("manual_games", manualGames).putStringSet("hidden_games", hiddenGames).apply()
+              }
+
+              fun removeFromLibrary(pkg: String) {
+                  manualGames = manualGames - pkg
+                  hiddenGames = hiddenGames + pkg
+                  sp.edit().putStringSet("manual_games", manualGames).putStringSet("hidden_games", hiddenGames).apply()
+              }
+
+              fun markUsed(pkg: String) {
+                  lastUsed = lastUsed + (pkg to System.currentTimeMillis())
+                  val o = JSONObject(); lastUsed.forEach { (k, v) -> o.put(k, v) }
+                  sp.edit().putString("last_used", o.toString()).apply()
+              }
+
+              // ---------- Sesión ----------
+
+              fun startSession(pkg: String?, label: String) {
+                  activeGame = pkg; activeLabel = label
+                  sp.edit().putString("active_game", pkg).putString("active_label", label).apply()
+              }
+
+              fun endSession() {
+                  activeGame = null; activeLabel = null
+                  sp.edit().remove("active_game").remove("active_label").apply()
+              }
+
+              /** Marca de "cambio pendiente de confirmar": si la app muere, se revierte al volver. */
+              fun pendingConfirm(): Boolean = sp.getBoolean("pending_confirm", false)
+              fun setPendingConfirm(v: Boolean) { sp.edit().putBoolean("pending_confirm", v).commit() }
+
+              // ---------- Resoluciones guardadas ----------
+
+              fun addSavedRes(r: SavedRes) {
+                  savedRes = savedRes.filterNot { it.name == r.name } + r
+                  persistRes()
+              }
+
+              fun deleteSavedRes(r: SavedRes) {
+                  savedRes = savedRes - r
+                  persistRes()
+              }
+
+              private fun persistRes() {
+                  val a = JSONArray()
+                  savedRes.forEach { a.put(JSONObject().put("name", it.name).put("w", it.w).put("h", it.h).put("dpi", it.dpi)) }
+                  sp.edit().putString("saved_res", a.toString()).apply()
+              }
+
+              // ---------- Historial ----------
+
+              fun addHistory(title: String, detail: String, ok: Boolean) {
+                  history = (listOf(HistoryEntry(System.currentTimeMillis(), title, detail.take(600), ok)) + history).take(100)
+                  val a = JSONArray()
+                  history.forEach { a.put(JSONObject().put("t", it.time).put("title", it.title).put("detail", it.detail).put("ok", it.ok)) }
+                  sp.edit().putString("history", a.toString()).apply()
+              }
+
+              fun clearHistory() {
+                  history = emptyList()
+                  sp.edit().remove("history").apply()
+              }
+
+              // ---------- Ajustes ----------
+
+              fun setLanguage(code: String) { Lang.code = code; sp.edit().putString("lang", code).apply() }
+              fun setThemeMode(v: String) { theme = v; sp.edit().putString("theme", v).apply() }
+              fun setAutomationEnabled(v: Boolean) { automation = v; sp.edit().putBoolean("automation", v).apply() }
+              fun setNotify(v: Boolean) { notifyOnApply = v; sp.edit().putBoolean("notify", v).apply() }
+              fun setFocusKill(v: Boolean) { focusKill = v; sp.edit().putBoolean("focus_kill", v).apply() }
+
+              // ---------- Copia de seguridad de perfiles (exportar / importar) ----------
+
+              fun exportJson(): String = JSONObject()
+                  .put("app", "turbo").put("v", 1)
+                  .put("profiles", JSONArray(profilesJson(profiles)))
+                  .put("games", JSONArray(profilesJson(gameProfiles.values)))
+                  .put("manual", JSONArray(manualGames.toList()))
+                  .toString()
+
+              /** Devuelve cuántos perfiles se importaron. Lanza excepción si el texto no es válido. */
+              fun importJson(text: String): Int {
+                  val o = JSONObject(text.trim())
+                  require(o.optString("app") == "turbo") { L("No es una copia de Turbo", "Not a Turbo backup") }
+                  val ps = parseProfiles(o.optJSONArray("profiles")?.toString())
+                  val gs = parseProfiles(o.optJSONArray("games")?.toString())
+                  ps.filter { Profile.builtIn(it.id) != null }.forEach { saveProfile(it) }
+                  gs.forEach { setGameProfile(it.id.removePrefix("game:"), it) }
+                  o.optJSONArray("manual")?.let { a -> (0 until a.length()).forEach { addManualGame(a.getString(it)) } }
+                  return ps.size + gs.size
+              }
+          }
+          EOF
+
+          # ---------- app/src/main/java/com/ejemplo/turbo/core/SystemInfo.kt ----------
+          cat > app/src/main/java/com/ejemplo/turbo/core/SystemInfo.kt <<'EOF'
+          package com.ejemplo.turbo.core
+
+          import android.app.ActivityManager
+          import android.content.Context
+          import android.content.Intent
+          import android.content.IntentFilter
+          import android.graphics.Point
+          import android.hardware.display.DisplayManager
+          import android.os.BatteryManager
+          import android.os.Build
+          import android.os.PowerManager
+          import android.view.Display
+          import java.io.File
+          import kotlin.math.roundToInt
+
+          /**
+           * Lectura de información REAL del sistema mediante APIs públicas de Android.
+           * Nada se simula: si un dato no está disponible, se devuelve null.
+           */
+          object SystemInfo {
+
+              data class Ram(val total: Long, val avail: Long, val low: Boolean) {
+                  val usedFraction: Float get() = if (total > 0) 1f - avail.toFloat() / total else 0f
+              }
+
+              fun ram(ctx: Context): Ram {
+                  val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                  val mi = ActivityManager.MemoryInfo()
+                  am.getMemoryInfo(mi)
+                  return Ram(mi.totalMem, mi.availMem, mi.lowMemory)
+              }
+
+              data class Battery(val tempC: Float?, val level: Int?, val charging: Boolean)
+
+              fun battery(ctx: Context): Battery {
+                  val i = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                      ?: return Battery(null, null, false)
+                  val t = i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+                  val lvl = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                  val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+                  val st = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                  return Battery(
+                      tempC = if (t == Int.MIN_VALUE) null else t / 10f,
+                      level = if (lvl >= 0 && scale > 0) lvl * 100 / scale else null,
+                      charging = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL,
+                  )
+              }
+
+              /** Estado térmico oficial (Android 10+). null si no está disponible. */
+              fun thermalStatus(ctx: Context): Int? {
+                  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+                  val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
+                  return pm.currentThermalStatus
+              }
+
+              fun thermalLabel(s: Int?): String = when (s) {
+                  null -> L("No disponible", "Not available")
+                  0 -> L("Normal", "Normal")
+                  1 -> L("Ligero", "Light")
+                  2 -> L("Moderado", "Moderate")
+                  3 -> L("Severo", "Severe")
+                  4 -> L("Crítico", "Critical")
+                  5 -> L("Emergencia", "Emergency")
+                  6 -> L("Apagado inminente", "Shutdown")
+                  else -> "?"
+              }
+
+              /** Margen térmico (Android 11+): 1.0 = límite de throttling. null si el equipo no lo reporta. */
+              fun thermalHeadroom(ctx: Context): Float? {
+                  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+                  val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
+                  val h = runCatching { pm.getThermalHeadroom(10) }.getOrNull() ?: return null
+                  return if (h.isNaN()) null else h
+              }
+
+              fun deviceModel(): String {
+                  val m = Build.MANUFACTURER.replaceFirstChar { it.uppercase() }
+                  return if (Build.MODEL.startsWith(m, ignoreCase = true)) Build.MODEL else "$m ${Build.MODEL}"
+              }
+
+              fun soc(): String {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                      val s = "${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}".trim()
+                      if (s.isNotBlank() && !s.contains("unknown", true)) return s
+                  }
+                  return Build.HARDWARE
+              }
+
+              fun cores(): Int = Runtime.getRuntime().availableProcessors()
+
+              fun androidVersion(): String = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+
+              // ---------- Pantalla ----------
+
+              private fun display(ctx: Context): Display? =
+                  (ctx.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).getDisplay(Display.DEFAULT_DISPLAY)
+
+              fun refreshNow(ctx: Context): Int = display(ctx)?.refreshRate?.roundToInt() ?: 60
+
+              /** Frecuencias soportadas por el panel, de menor a mayor. */
+              fun supportedHz(ctx: Context): List<Int> {
+                  val d = display(ctx) ?: return listOf(60)
+                  return d.supportedModes.map { it.refreshRate.roundToInt() }.distinct().sorted()
+              }
+
+              fun maxHz(ctx: Context): Int = supportedHz(ctx).maxOrNull() ?: 60
+
+              /** Resolución lógica actual (incluye el cambio de wm size). */
+              @Suppress("DEPRECATION")
+              fun currentSize(ctx: Context): Pair<Int, Int> {
+                  val p = Point()
+                  display(ctx)?.getRealSize(p)
+                  return minOf(p.x, p.y) to maxOf(p.x, p.y)
+              }
+
+              fun currentDpi(ctx: Context): Int = ctx.resources.configuration.densityDpi
+
+              // ---------- CPU (lectura directa; si Android la bloquea, se usa Shizuku) ----------
+
+              fun cpuFreqsDirect(): List<Int?>? {
+                  val n = cores()
+                  val list = (0 until n).map { i ->
+                      runCatching {
+                          File("/sys/devices/system/cpu/cpu$i/cpufreq/scaling_cur_freq").readText().trim().toInt() / 1000
+                      }.getOrNull()
+                  }
+                  return if (list.all { it == null }) null else list
+              }
+
+              /** Parsea la línea "cpu ..." de /proc/stat → (total, idle). */
+              fun parseProcStat(line: String): Pair<Long, Long>? {
+                  val parts = line.trim().split(Regex("\\s+"))
+                  if (parts.size < 5 || parts[0] != "cpu") return null
+                  val nums = parts.drop(1).mapNotNull { it.toLongOrNull() }
+                  if (nums.size < 4) return null
+                  val idle = nums[3] + (nums.getOrNull(4) ?: 0L)
+                  return nums.sum() to idle
+              }
+
+              fun fmtBytes(b: Long): String {
+                  val gb = b / 1024.0 / 1024.0 / 1024.0
+                  return if (gb >= 1) String.format("%.1f GB", gb) else String.format("%.0f MB", b / 1024.0 / 1024.0)
+              }
+          }
+          EOF
+
+          # ---------- app/src/main/java/com/ejemplo/turbo/core/Tweaks.kt ----------
+          cat > app/src/main/java/com/ejemplo/turbo/core/Tweaks.kt <<'EOF'
+          package com.ejemplo.turbo.core
+
+          import android.content.Context
+          import com.ejemplo.turbo.shizuku.ShizukuManager
+          import kotlin.math.abs
+
+          /**
+           * Motor de ajustes. Toda modificación:
+           *  1) guarda primero los valores originales (una sola vez),
+           *  2) valida los valores nuevos contra la pantalla real,
+           *  3) aplica y comprueba la salida; si la pantalla falla, la revierte sola.
+           */
+          object Tweaks {
+              private lateinit var app: Context
+
+              fun init(ctx: Context) { app = ctx.applicationContext }
+
+              /** Mismas claves que guardaba la v1.1 (compatibles con su copia de originales). */
+              private val keys = listOf(
+                  "global window_animation_scale",
+                  "global transition_animation_scale",
+                  "global animator_duration_scale",
+                  "system peak_refresh_rate",
+                  "system min_refresh_rate"
+              )
+
+              private val errorRx = Regex("(?i)(error|exception|not allowed|permission denial|denied|unknown command|bad argument)")
+
+              data class DisplayState(
+                  val physW: Int, val physH: Int, val physDpi: Int,
+                  val overW: Int?, val overH: Int?, val overDpi: Int?,
+              ) {
+                  val curW get() = overW ?: physW
+                  val curH get() = overH ?: physH
+                  val curDpi get() = overDpi ?: physDpi
+              }
+
+              private suspend fun sh(cmd: String) = ShizukuManager.exec(cmd)
+
+              suspend fun readDisplay(): DisplayState {
+                  val out = sh("wm size; wm density")
+                  val pm = Regex("Physical size: (\\d+)x(\\d+)").find(out)
+                      ?: error(L("No pude leer la resolución: ", "Couldn't read resolution: ") + out)
+                  val om = Regex("Override size: (\\d+)x(\\d+)").find(out)
+                  val pd = Regex("Physical density: (\\d+)").find(out)?.groupValues?.get(1)?.toInt()
+                      ?: error(L("No pude leer el DPI: ", "Couldn't read DPI: ") + out)
+                  val od = Regex("Override density: (\\d+)").find(out)?.groupValues?.get(1)?.toInt()
+                  return DisplayState(
+                      pm.groupValues[1].toInt(), pm.groupValues[2].toInt(), pd,
+                      om?.groupValues?.get(1)?.toInt(), om?.groupValues?.get(2)?.toInt(), od
+                  )
+              }
+
+              fun maxHz(): Int = SystemInfo.maxHz(app)
+
+              // ---------- Originales ----------
+
+              fun hasOriginals(): Boolean = Store.originals.getBoolean("saved", false)
+
+              suspend fun saveOriginals() {
+                  val o = Store.originals
+                  if (o.getBoolean("saved", false)) return
+                  val ds = readDisplay()
+                  val values = keys.associateWith { sh("settings get $it") }
+                  val zen = sh("settings get global zen_mode")
+                  val e = o.edit()
+                  values.forEach { (k, v) -> e.putString(k, v) }
+                  e.putString("wm_size", if (ds.overW != null) "${ds.overW}x${ds.overH}" else "")
+                  e.putString("wm_density", ds.overDpi?.toString() ?: "")
+                  e.putString("zen", zen)
+                  e.putBoolean("saved", true).commit()
+              }
+
+              /** Valores originales guardados, para mostrarlos al usuario. */
+              fun originalsSummary(): String? {
+                  val o = Store.originals
+                  if (!o.getBoolean("saved", false)) return null
+                  val size = o.getString("wm_size", "").orEmpty().ifBlank { L("física", "physical") }
+                  val dens = o.getString("wm_density", "").orEmpty().ifBlank { L("física", "physical") }
+                  val peak = o.getString("system peak_refresh_rate", null)?.takeIf { it != "null" && it.isNotBlank() } ?: L("sistema", "system")
+                  return L("Resolución: $size · DPI: $dens · Hz máx.: $peak", "Resolution: $size · DPI: $dens · Peak Hz: $peak")
+              }
+
+              private fun zenArg(z: Int) = when (z) { 1 -> "priority"; 2 -> "none"; 3 -> "alarms"; else -> "off" }
+
+              /** Restaura TODO a como estaba antes de la primera modificación. */
+              suspend fun restoreAll(): String {
+                  val o = Store.originals
+                  val size = o.getString("wm_size", "").orEmpty()
+                  val dens = o.getString("wm_density", "").orEmpty()
+                  val cmds = mutableListOf(
+                      if (size.isNotBlank()) "wm size $size" else "wm size reset",
+                      if (dens.isNotBlank()) "wm density $dens" else "wm density reset",
+                  )
+                  keys.forEach { k ->
+                      val v = o.getString(k, null)?.takeIf { it.isNotBlank() && it != "null" }
+                      cmds += when {
+                          v != null -> "settings put $k $v"
+                          k.contains("animat") -> "settings put $k 1"
+                          else -> "settings delete $k"
+                      }
+                  }
+                  o.getString("zen", null)?.trim()?.toIntOrNull()?.let { cmds += "cmd notification set_dnd ${zenArg(it)}" }
+                  val out = sh(cmds.joinToString("; "))
+                  // El modo rendimiento fijo no existe en todos los equipos: se intenta aparte
+                  sh("cmd power set-fixed-performance-mode-enabled false")
+                  o.edit().clear().commit()
+                  Store.endSession()
+                  Store.displayVersion++
+                  return out.ifBlank { L("Todo restaurado", "All restored") }
+              }
+
+              // ---------- Validación ----------
+
+              /**
+               * Valida una resolución/DPI contra la pantalla física. Devuelve (w, h, dpi)
+               * en orientación natural o lanza IllegalArgumentException con el motivo.
+               */
+              fun validate(w0: Int, h0: Int, dpi: Int, ds: DisplayState): Triple<Int, Int, Int> {
+                  // La orientación natural del panel manda: si el usuario la invirtió, se corrige
+                  val portrait = ds.physW <= ds.physH
+                  val w = if (portrait) minOf(w0, h0) else maxOf(w0, h0)
+                  val h = if (portrait) maxOf(w0, h0) else minOf(w0, h0)
+                  val physShort = minOf(ds.physW, ds.physH)
+                  val physLong = maxOf(ds.physW, ds.physH)
+                  val short = minOf(w, h)
+                  val long = maxOf(w, h)
+                  require(short >= 360 && short >= physShort * 0.4) {
+                      L("Resolución demasiado baja (mínimo ${maxOf(360, (physShort * 0.4).toInt())} px en el lado corto)",
+                          "Resolution too low (min ${maxOf(360, (physShort * 0.4).toInt())} px on the short side)")
+                  }
+                  require(short <= physShort && long <= physLong) {
+                      L("No se puede superar la resolución física (${ds.physW}x${ds.physH})",
+                          "Can't exceed the physical resolution (${ds.physW}x${ds.physH})")
+                  }
+                  val ratio = long.toFloat() / short
+                  val physRatio = physLong.toFloat() / physShort
+                  require(abs(ratio - physRatio) / physRatio <= 0.15f) {
+                      L("La proporción no coincide con tu pantalla (debería ser cercana a %.2f:1)".format(physRatio),
+                          "Aspect ratio doesn't match your screen (should be close to %.2f:1)".format(physRatio))
+                  }
+                  val minDpi = maxOf(120, (ds.physDpi * 0.4).toInt())
+                  val maxDpi = minOf(800, (ds.physDpi * 1.5).toInt())
+                  require(dpi in minDpi..maxDpi) {
+                      L("DPI fuera de rango seguro ($minDpi–$maxDpi)", "DPI out of safe range ($minDpi–$maxDpi)")
+                  }
+                  return Triple(w, h, dpi)
+              }
+
+              private fun even(x: Float) = (x.toInt() / 2) * 2
+
+              /** Comandos para volver a la resolución que tenía el usuario antes de Turbo. */
+              private fun originalDisplayCmds(): List<String> {
+                  val o = Store.originals
+                  val size = o.getString("wm_size", "").orEmpty()
+                  val dens = o.getString("wm_density", "").orEmpty()
+                  return listOf(
+                      if (size.isNotBlank()) "wm size $size" else "wm size reset",
+                      if (dens.isNotBlank()) "wm density $dens" else "wm density reset",
+                  )
+              }
+
+              // ---------- Pantalla ----------
+
+              /** Aplica resolución + DPI con verificación; si falla, revierte la pantalla. */
+              suspend fun applyDisplay(w: Int, h: Int, dpi: Int): String {
+                  saveOriginals()
+                  val ds = readDisplay()
+                  val (vw, vh, vd) = validate(w, h, dpi, ds)
+                  val out = sh("wm size ${vw}x$vh; wm density $vd")
+                  if (errorRx.containsMatchIn(out)) {
+                      sh(originalDisplayCmds().joinToString("; "))
+                      error(L("El sistema rechazó el cambio y se revirtió:\n", "The system rejected the change and it was reverted:\n") + out)
+                  }
+                  Store.displayVersion++
+                  return L("Resolución ${vw}x$vh, DPI $vd", "Resolution ${vw}x$vh, DPI $vd")
+              }
+
+              suspend fun resetDisplay(): String {
+                  val out = sh("wm size reset; wm density reset")
+                  Store.displayVersion++
+                  return out.ifBlank { L("Resolución y DPI físicos restablecidos", "Physical resolution and DPI restored") }
+              }
+
+              /** Fija la frecuencia (pico y mínimo). Valida que el panel la soporte. */
+              suspend fun setHz(hz: Int): String {
+                  val supported = SystemInfo.supportedHz(app)
+                  require(hz in supported) {
+                      L("Tu pantalla no soporta $hz Hz (soporta: ${supported.joinToString()})",
+                          "Your screen doesn't support $hz Hz (supports: ${supported.joinToString()})")
+                  }
+                  saveOriginals()
+                  sh("settings put system peak_refresh_rate $hz.0; settings put system min_refresh_rate $hz.0")
+                  return L("Pedido: $hz Hz. Si arriba no cambia, activa la frecuencia alta en Ajustes > Pantalla (algunas marcas, como Motorola, usan su propio ajuste).",
+                      "Requested: $hz Hz. If it doesn't change above, enable high refresh in Settings > Display (some brands, like Motorola, use their own setting).")
+              }
+
+              /** Devuelve el control de Hz al sistema (valores originales). */
+              suspend fun autoHz(): String {
+                  val o = Store.originals
+                  val cmds = listOf("system peak_refresh_rate", "system min_refresh_rate").map { k ->
+                      val v = o.getString(k, null)?.takeIf { it.isNotBlank() && it != "null" }
+                      if (v != null) "settings put $k $v" else "settings delete $k"
+                  }
+                  sh(cmds.joinToString("; "))
+                  return L("Frecuencia controlada por el sistema", "Refresh rate controlled by the system")
+              }
+
+              // ---------- Perfiles ----------
+
+              /**
+               * Aplica un perfil completo. keepPkg = paquete que NO se debe cerrar (el juego).
+               */
+              suspend fun apply(p: Profile, keepPkg: String? = null): String {
+                  saveOriginals()
+                  val ds = readDisplay()
+                  val lines = mutableListOf<String>()
+
+                  // 1) Pantalla (lo más delicado: se verifica y se revierte si falla)
+                  val displayCmds: List<String>
+                  when {
+                      p.usesCustomRes -> {
+                          val (w, h, d) = validate(p.customW, p.customH, p.customDpi, ds)
+                          displayCmds = listOf("wm size ${w}x$h", "wm density $d")
+                          lines += L("Resolución ${w}x$h, DPI $d", "Resolution ${w}x$h, DPI $d")
+                      }
+                      p.scalePct in 50..99 -> {
+                          val f = p.scalePct / 100f
+                          val (w, h, d) = validate(even(ds.physW * f), even(ds.physH * f), (ds.physDpi * f).toInt(), ds)
+                          displayCmds = listOf("wm size ${w}x$h", "wm density $d")
+                          lines += L("Resolución ${w}x$h (${p.scalePct} %), DPI $d", "Resolution ${w}x$h (${p.scalePct} %), DPI $d")
+                      }
+                      else -> {
+                          displayCmds = originalDisplayCmds()
+                          lines += L("Resolución original", "Original resolution")
+                      }
+                  }
+                  val dOut = sh(displayCmds.joinToString("; "))
+                  if (errorRx.containsMatchIn(dOut)) {
+                      sh(originalDisplayCmds().joinToString("; "))
+                      error(L("La pantalla rechazó el cambio y se revirtió:\n", "The display rejected the change and it was reverted:\n") + dOut)
+                  }
+
+                  // 2) Ajustes del sistema
+                  val cmds = mutableListOf<String>()
+                  val hzTarget = when (p.hz) {
+                      Profile.HZ_KEEP -> null
+                      Profile.HZ_MAX -> maxHz()
+                      else -> p.hz
+                  }
+                  if (hzTarget != null) {
+                      val supported = SystemInfo.supportedHz(app)
+                      val hz = if (hzTarget in supported) hzTarget else supported.filter { it <= hzTarget }.maxOrNull() ?: supported.first()
+                      cmds += "settings put system peak_refresh_rate $hz.0"
+                      cmds += "settings put system min_refresh_rate $hz.0"
+                      lines += "$hz Hz"
+                  }
+                  if (p.animScale >= 0f) {
+                      listOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale")
+                          .forEach { cmds += "settings put global $it ${p.animScale}" }
+                      lines += L("Animaciones ", "Animations ") + Profile.fmtScale(p.animScale)
+                  }
+                  if (p.dnd) {
+                      cmds += "cmd notification set_dnd priority"
+                      lines += L("No molestar activado", "Do Not Disturb on")
+                  }
+                  if (p.trimMemory) cmds += "am kill-all"
+                  val sOut = if (cmds.isNotEmpty()) sh(cmds.joinToString("; ")) else ""
+
+                  // 3) Modo rendimiento fijo: depende del fabricante, se informa sin romper el perfil
+                  val perfOut = sh("cmd power set-fixed-performance-mode-enabled ${p.perfMode}")
+                  if (p.perfMode) {
+                      lines += if (errorRx.containsMatchIn(perfOut) || perfOut.contains("Unknown", true))
+                          L("Modo rendimiento: no soportado en este equipo", "Performance mode: not supported on this device")
+                      else L("Modo rendimiento activado", "Performance mode on")
+                  }
+
+                  // 4) Cierre de apps (solo si el perfil lo pide)
+                  if (p.killBackground) lines += killApps(keepPkg)
+
+                  Store.displayVersion++
+                  val extra = sOut.lines().filter { errorRx.containsMatchIn(it) }
+                  return (lines + extra).joinToString("\n")
+              }
+
+              // ---------- Limpieza ----------
+
+              /** Cierra apps de terceros (excepto teclado, launcher, Shizuku, Turbo y keepPkg). */
+              suspend fun killApps(keepPkg: String? = null): String {
+                  val ime = sh("settings get secure default_input_method").substringBefore("/")
+                  val home = sh("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME")
+                      .lines().last().substringBefore("/")
+                  val keep = setOfNotNull(app.packageName, ShizukuManager.SHIZUKU_PKG, ime, home, keepPkg)
+                  val pkgs = sh("pm list packages -3").lines()
+                      .map { it.removePrefix("package:").trim() }
+                      .filter { it.isNotEmpty() && it !in keep }
+                  if (pkgs.isNotEmpty()) sh(pkgs.joinToString("; ") { "am force-stop $it" })
+                  sh("am kill-all")
+                  return L("Cerradas ${pkgs.size} apps", "Closed ${pkgs.size} apps")
+              }
+
+              // ---------- No molestar ----------
+
+              suspend fun setDnd(on: Boolean): String {
+                  if (on) saveOriginals()
+                  val out = sh("cmd notification set_dnd ${if (on) "priority" else "off"}")
+                  if (errorRx.containsMatchIn(out)) error(out)
+                  return if (on) L("No molestar activado", "Do Not Disturb on") else L("No molestar desactivado", "Do Not Disturb off")
+              }
+
+              /** Concede el acceso de uso a Turbo mediante Shizuku (appops), sin abrir Ajustes. */
+              suspend fun grantUsageAccess(): String {
+                  val out = sh("appops set ${app.packageName} GET_USAGE_STATS allow")
+                  if (errorRx.containsMatchIn(out)) error(out)
+                  return L("Acceso de uso concedido", "Usage access granted")
+              }
+          }
+          EOF
+
+          # ---------- app/src/main/java/com/ejemplo/turbo/shizuku/ShellService.kt ----------
+          cat > app/src/main/java/com/ejemplo/turbo/shizuku/ShellService.kt <<'EOF'
+          package com.ejemplo.turbo.shizuku
+
+          import android.content.Context
+          import com.ejemplo.turbo.IShellService
+          import kotlin.system.exitProcess
+
+          /**
+           * UserService de Shizuku: Shizuku lo arranca en un proceso aparte con UID de shell (2000),
+           * así que los comandos se ejecutan con permisos ADB, sin root.
+           * Shizuku necesita un constructor vacío o uno que reciba Context.
+           */
+          class ShellService() : IShellService.Stub() {
+
+              @Suppress("UNUSED_PARAMETER")
+              constructor(context: Context) : this()
+
+              override fun destroy() {
+                  exitProcess(0)
+              }
+
+              override fun exec(cmd: String?): String {
+                  if (cmd.isNullOrBlank()) return ""
+                  return try {
+                      // stdout y stderr juntos: evita el bloqueo que podía ocurrir al leerlos por separado
+                      val p = ProcessBuilder("sh", "-c", cmd).redirectErrorStream(true).start()
+                      val out = p.inputStream.bufferedReader().use { it.readText() }
+                      p.waitFor()
+                      out
+                  } catch (e: Exception) {
+                      "Error: ${e.message}"
+                  }
+              }
+          }
+          EOF
+
+          # ---------- app/src/main/java/com/ejemplo/turbo/shizuku/ShizukuManager.kt ----------
+          cat > app/src/main/java/com/ejemplo/turbo/shizuku/ShizukuManager.kt <<'EOF'
+          package com.ejemplo.turbo.shizuku
+
+          import android.content.ComponentName
+          import android.content.Context
+          import android.content.ServiceConnection
+          import android.content.pm.PackageManager
+          import android.os.Handler
+          import android.os.IBinder
+          import android.os.Looper
+          import android.os.RemoteException
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableIntStateOf
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.setValue
+          import com.ejemplo.turbo.BuildConfig
+          import com.ejemplo.turbo.IShellService
+          import com.ejemplo.turbo.core.L
+          import kotlinx.coroutines.CompletableDeferred
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.withContext
+          import kotlinx.coroutines.withTimeoutOrNull
+          import rikka.shizuku.Shizuku
+
+          /**
+           * Integración con Shizuku mediante su API oficial:
+           * detección de instalación, servicio iniciado, permiso, desconexiones y
+           * ejecución de comandos a través de un UserService (IShellService).
+           *
+           * Si el UserService no pudiera enlazarse, se usa como respaldo el método
+           * que ya usaba la v1.1 (Shizuku.newProcess), para no romper lo que funcionaba.
+           */
+          object ShizukuManager {
+              const val SHIZUKU_PKG = "moe.shizuku.privileged.api"
+              private const val REQ = 7
+
+              enum class State { NOT_INSTALLED, NOT_RUNNING, NO_PERMISSION, READY }
+
+              var state by mutableStateOf(State.NOT_RUNNING)
+                  private set
+              var uid by mutableIntStateOf(-1)
+                  private set
+              var version by mutableIntStateOf(-1)
+                  private set
+              var serviceConnected by mutableStateOf(false)
+                  private set
+              var usingLegacy by mutableStateOf(false)
+                  private set
+              var lastError by mutableStateOf<String?>(null)
+                  private set
+
+              private lateinit var app: Context
+              private val main = Handler(Looper.getMainLooper())
+              @Volatile private var service: IShellService? = null
+              @Volatile private var waiter = CompletableDeferred<IShellService>()
+              private var bound = false
+
+              private val conn = object : ServiceConnection {
+                  override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                      if (binder != null && binder.pingBinder()) {
+                          val s = IShellService.Stub.asInterface(binder)
+                          service = s
+                          serviceConnected = true
+                          if (!waiter.isCompleted) waiter.complete(s)
+                      }
+                  }
+
+                  override fun onServiceDisconnected(name: ComponentName?) {
+                      resetService()
+                  }
+              }
+
+              private val args by lazy {
+                  Shizuku.UserServiceArgs(ComponentName(app.packageName, ShellService::class.java.name))
+                      .daemon(false)
+                      .processNameSuffix("shell")
+                      .debuggable(BuildConfig.DEBUG)
+                      .version(BuildConfig.VERSION_CODE)
+              }
+
+              private val binderReceived = Shizuku.OnBinderReceivedListener { main.post { refresh() } }
+              private val binderDead = Shizuku.OnBinderDeadListener { main.post { resetService(); bound = false; refresh() } }
+              private val permResult = Shizuku.OnRequestPermissionResultListener { _, _ -> main.post { refresh() } }
+
+              fun init(ctx: Context) {
+                  app = ctx.applicationContext
+                  Shizuku.addBinderReceivedListenerSticky(binderReceived)
+                  Shizuku.addBinderDeadListener(binderDead)
+                  Shizuku.addRequestPermissionResultListener(permResult)
+                  refresh()
+              }
+
+              private fun resetService() {
+                  service = null
+                  serviceConnected = false
+                  if (waiter.isCompleted) waiter = CompletableDeferred()
+              }
+
+              fun isInstalled(): Boolean = try {
+                  app.packageManager.getPackageInfo(SHIZUKU_PKG, 0)
+                  true
+              } catch (e: PackageManager.NameNotFoundException) {
+                  false
+              }
+
+              /** Vuelve a calcular el estado. Seguro de llamar en cualquier momento. */
+              fun refresh() {
+                  val running = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+                  state = when {
+                      !running -> if (isInstalled()) State.NOT_RUNNING else State.NOT_INSTALLED
+                      runCatching { Shizuku.isPreV11() }.getOrDefault(true) -> State.NO_PERMISSION
+                      runCatching { Shizuku.checkSelfPermission() }.getOrDefault(-1) != PackageManager.PERMISSION_GRANTED -> State.NO_PERMISSION
+                      else -> State.READY
+                  }
+                  if (running) {
+                      uid = runCatching { Shizuku.getUid() }.getOrDefault(-1)
+                      version = runCatching { Shizuku.getVersion() }.getOrDefault(-1)
+                  }
+                  if (state == State.READY) bind()
+              }
+
+              private fun bind() {
+                  if (bound) return
+                  try {
+                      Shizuku.bindUserService(args, conn)
+                      bound = true
+                      lastError = null
+                  } catch (e: Throwable) {
+                      lastError = e.message ?: e.toString()
+                  }
+              }
+
+              /** Conectar: abre Shizuku si no está corriendo o pide el permiso si falta. */
+              fun connect(ctx: Context): String {
+                  refresh()
+                  return when (state) {
+                      State.NOT_INSTALLED -> L(
+                          "Shizuku no está instalado. Instálalo desde Google Play o GitHub.",
+                          "Shizuku is not installed. Get it from Google Play or GitHub."
+                      )
+                      State.NOT_RUNNING -> {
+                          ctx.packageManager.getLaunchIntentForPackage(SHIZUKU_PKG)?.let {
+                              it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                              ctx.startActivity(it)
+                          }
+                          L("Abre Shizuku e inícialo con depuración inalámbrica", "Open Shizuku and start it with wireless debugging")
+                      }
+                      State.NO_PERMISSION -> {
+                          if (runCatching { Shizuku.isPreV11() }.getOrDefault(true)) {
+                              L("Tu versión de Shizuku es muy antigua; actualízala", "Your Shizuku version is too old; update it")
+                          } else {
+                              Shizuku.requestPermission(REQ)
+                              L("Acepta el permiso en el diálogo de Shizuku", "Accept the permission in Shizuku's dialog")
+                          }
+                      }
+                      State.READY -> L("Ya está conectado", "Already connected")
+                  }
+              }
+
+              val modeLabel: String
+                  get() = when (uid) {
+                      0 -> "root"
+                      2000 -> "ADB"
+                      -1 -> "—"
+                      else -> "uid $uid"
+                  }
+
+              /**
+               * Ejecuta un comando con permisos de shell y devuelve su salida (stdout+stderr).
+               * Lanza IllegalStateException si Shizuku no está listo.
+               */
+              suspend fun exec(cmd: String): String = withContext(Dispatchers.IO) {
+                  check(state == State.READY) { L("Primero conecta Shizuku", "Connect Shizuku first") }
+                  var s = service
+                  if (s == null) {
+                      withContext(Dispatchers.Main) { bind() }
+                      s = withTimeoutOrNull(5000) { waiter.await() }
+                  }
+                  if (s != null) {
+                      try {
+                          usingLegacy = false
+                          return@withContext (s.exec(cmd) ?: "").trim()
+                      } catch (e: RemoteException) {
+                          withContext(Dispatchers.Main) { resetService(); bound = false }
+                      }
+                  }
+                  usingLegacy = true
+                  legacyExec(cmd)
+              }
+
+              /** Método de la v1.1, como respaldo. */
+              private fun legacyExec(cmd: String): String {
+                  val m = Shizuku::class.java.getDeclaredMethod(
+                      "newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java
+                  )
+                  m.isAccessible = true
+                  val p = m.invoke(null, arrayOf("sh", "-c", "exec 2>&1; $cmd"), null, null) as Process
+                  val out = p.inputStream.bufferedReader().use { it.readText() }
+                  p.waitFor()
+                  return out.trim()
+              }
+          }
+          EOF
+
+          # ---------- app/src/main/java/com/ejemplo/turbo/ui/Components.kt ----------
+          cat > app/src/main/java/com/ejemplo/turbo/ui/Components.kt <<'EOF'
+          @file:OptIn(ExperimentalMaterial3Api::class, androidx.compose.ui.text.ExperimentalTextApi::class)
+
+          package com.ejemplo.turbo.ui
+
+          import androidx.compose.animation.core.animateFloatAsState
+          import androidx.compose.animation.core.tween
+          import androidx.compose.foundation.Canvas
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.border
+          import androidx.compose.foundation.clickable
+          import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Box
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.ColumnScope
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.Spacer
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.height
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.layout.size
+          import androidx.compose.foundation.layout.width
+          import androidx.compose.foundation.shape.CircleShape
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.material3.Button
+          import androidx.compose.material3.ButtonDefaults
+          import androidx.compose.material3.ExperimentalMaterial3Api
+          import androidx.compose.material3.Icon
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.OutlinedButton
+          import androidx.compose.material3.Surface
+          import androidx.compose.material3.Switch
+          import androidx.compose.material3.Text
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.LaunchedEffect
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableIntStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.geometry.Offset
+          import androidx.compose.ui.geometry.Size
+          import androidx.compose.ui.graphics.Brush
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.graphics.StrokeCap
+          import androidx.compose.ui.graphics.drawscope.Stroke
+          import androidx.compose.ui.graphics.vector.ImageVector
+          import androidx.compose.ui.text.TextStyle
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.text.style.TextOverflow
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import kotlinx.coroutines.delay
+
+          /** Tarjeta con borde degradado azul → cian. */
+          @Composable
+          fun GlowCard(
+              modifier: Modifier = Modifier,
+              highlight: Boolean = false,
+              onClick: (() -> Unit)? = null,
+              content: @Composable ColumnScope.() -> Unit,
+          ) {
+              val shape = RoundedCornerShape(20.dp)
+              val border = if (highlight) TurboGradient
+              else Brush.linearGradient(listOf(ElectricBlue.copy(alpha = 0.35f), NeonCyan.copy(alpha = 0.12f)))
+              Surface(
+                  modifier = modifier
+                      .fillMaxWidth()
+                      .clip(shape)
+                      .border(if (highlight) 1.5.dp else 1.dp, border, shape)
+                      .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
+                  shape = shape,
+                  color = MaterialTheme.colorScheme.surfaceContainer,
+              ) {
+                  Column(Modifier.padding(16.dp), content = content)
+              }
+          }
+
+          @Composable
+          fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+              Text(
+                  text.uppercase(),
+                  modifier = modifier.padding(top = 18.dp, bottom = 8.dp, start = 4.dp),
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.secondary,
+              )
+          }
+
+          @Composable
+          fun ScreenHeader(title: String, subtitle: String) {
+              Column(Modifier.padding(top = 8.dp, bottom = 4.dp)) {
+                  Text(title, style = MaterialTheme.typography.headlineMedium.copy(brush = TurboGradient))
+                  Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+          }
+
+          /** Indicador circular animado (0..1). */
+          @Composable
+          fun Gauge(fraction: Float, value: String, label: String, modifier: Modifier = Modifier, color: Color? = null) {
+              val anim by animateFloatAsState(fraction.coerceIn(0f, 1f), tween(800), label = "gauge")
+              val track = MaterialTheme.colorScheme.surfaceVariant
+              val brush = if (color != null) Brush.linearGradient(listOf(color, color)) else Brush.sweepGradient(listOf(NeonCyan, ElectricBlue, NeonCyan))
+              Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+                  Box(Modifier.size(92.dp), contentAlignment = Alignment.Center) {
+                      Canvas(Modifier.fillMaxSize()) {
+                          val sw = 8.dp.toPx()
+                          val tl = Offset(sw / 2, sw / 2)
+                          val sz = Size(size.width - sw, size.height - sw)
+                          drawArc(color = track, startAngle = 135f, sweepAngle = 270f, useCenter = false,
+                              topLeft = tl, size = sz, style = Stroke(sw, cap = StrokeCap.Round))
+                          drawArc(brush = brush, startAngle = 135f, sweepAngle = 270f * anim, useCenter = false,
+                              topLeft = tl, size = sz, style = Stroke(sw, cap = StrokeCap.Round))
+                      }
+                      Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                  }
+                  Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+          }
+
+          /** Etiqueta que distingue dato real / estimado / no disponible. */
+          enum class Source { REAL, ESTIMATE, NA }
+
+          @Composable
+          fun SourceBadge(s: Source) {
+              val (txt, c) = when (s) {
+                  Source.REAL -> com.ejemplo.turbo.core.L("REAL", "REAL") to Good
+                  Source.ESTIMATE -> com.ejemplo.turbo.core.L("ESTIMADO", "ESTIMATE") to Warn
+                  Source.NA -> com.ejemplo.turbo.core.L("N/D", "N/A") to MaterialTheme.colorScheme.onSurfaceVariant
+              }
+              Text(
+                  txt,
+                  modifier = Modifier
+                      .clip(RoundedCornerShape(6.dp))
+                      .background(c.copy(alpha = 0.15f))
+                      .padding(horizontal = 6.dp, vertical = 2.dp),
+                  color = c, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+              )
+          }
+
+          @Composable
+          fun InfoRow(label: String, value: String, source: Source? = null, icon: ImageVector? = null) {
+              Row(
+                  Modifier
+                      .fillMaxWidth()
+                      .padding(vertical = 6.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+              ) {
+                  if (icon != null) {
+                      Icon(icon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                      Spacer(Modifier.width(10.dp))
+                  }
+                  Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+                      maxLines = 2, overflow = TextOverflow.Ellipsis)
+                  if (source != null) {
+                      Spacer(Modifier.width(8.dp))
+                      SourceBadge(source)
+                  }
+              }
+          }
+
+          @Composable
+          fun StatusDot(color: Color) {
+              Box(Modifier.size(10.dp).clip(CircleShape).background(color))
+          }
+
+          @Composable
+          fun PrimaryAction(text: String, icon: ImageVector?, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+              Button(
+                  onClick = onClick, enabled = enabled, modifier = modifier.height(48.dp),
+                  shape = RoundedCornerShape(14.dp),
+                  colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+              ) {
+                  if (icon != null) { Icon(icon, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)) }
+                  Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              }
+          }
+
+          @Composable
+          fun SecondaryAction(text: String, icon: ImageVector?, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+              OutlinedButton(onClick = onClick, enabled = enabled, modifier = modifier.height(48.dp), shape = RoundedCornerShape(14.dp)) {
+                  if (icon != null) { Icon(icon, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)) }
+                  Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              }
+          }
+
+          @Composable
+          fun SwitchRow(title: String, subtitle: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+              Row(
+                  Modifier
+                      .fillMaxWidth()
+                      .clickable(enabled = enabled) { onChange(!checked) }
+                      .padding(vertical = 8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+              ) {
+                  Column(Modifier.weight(1f)) {
+                      Text(title, style = MaterialTheme.typography.bodyLarge)
+                      if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  }
+                  Spacer(Modifier.width(12.dp))
+                  Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
+              }
+          }
+
+          @Composable
+          fun Note(text: String, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+              Text(text, style = MaterialTheme.typography.bodySmall, color = color, modifier = Modifier.padding(top = 6.dp))
+          }
+
+          /** Contador que avanza cada periodMs mientras el composable está visible (monitorización eficiente). */
+          @Composable
+          fun rememberTicker(periodMs: Long): Int {
+              var t by remember { mutableIntStateOf(0) }
+              LaunchedEffect(periodMs) {
+                  while (true) { delay(periodMs); t++ }
+              }
+              return t
+          }
+
+          @Composable
+          fun Gap(h: Int = 12) = Spacer(Modifier.height(h.dp))
+
+          @Composable
+          fun RowGap(w: Int = 10) = Spacer(Modifier.width(w.dp))
+
+          val Rounded14 = RoundedCornerShape(14.dp)
+          val CardArrangement = Arrangement.spacedBy(10.dp)
+          EOF
+
+          # ---------- app/src/main/java/com/ejemplo/turbo/ui/GamesScreen.kt ----------
+          cat > app/src/main/java/com/ejemplo/turbo/ui/GamesScreen.kt <<'EOF'
+          package com.ejemplo.turbo.ui
+
+          import android.content.Intent
+          import android.os.Build
+          import android.provider.Settings
+          import androidx.activity.compose.rememberLauncherForActivityResult
+          import androidx.activity.result.contract.ActivityResultContracts
+          import androidx.compose.foundation.Image
+          import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Box
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.PaddingValues
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.heightIn
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.layout.size
+          import androidx.compose.foundation.lazy.LazyColumn
+          import androidx.compose.foundation.lazy.items
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.rounded.*
+          import androidx.compose.material3.AlertDialog
+          import androidx.compose.material3.DropdownMenu
+          import androidx.compose.material3.DropdownMenuItem
+          import androidx.compose.material3.Icon
+          import androidx.compose.material3.IconButton
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.OutlinedTextField
+          import androidx.compose.material3.Text
+          import androidx.compose.material3.TextButton
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.produceState
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.ImageBitmap
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.text.style.TextOverflow
+          import androidx.compose.ui.unit.dp
+          import com.ejemplo.turbo.core.Actions
+          import com.ejemplo.turbo.core.AppEntry
+          import com.ejemplo.turbo.core.GameWatcherService
+          import com.ejemplo.turbo.core.Games
+          import com.ejemplo.turbo.core.L
+          import com.ejemplo.turbo.core.Profile
+          import com.ejemplo.turbo.core.Store
+          import com.ejemplo.turbo.core.SystemInfo
+          import com.ejemplo.turbo.core.Tweaks
+          import com.ejemplo.turbo.shizuku.ShizukuManager
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.withContext
+
+          @Composable
+          fun AppIcon(pkg: String, size: Int = 44) {
+              val ctx = LocalContext.current
+              val bmp by produceState<ImageBitmap?>(null, pkg) {
+                  value = withContext(Dispatchers.IO) { Games.icon(ctx, pkg) }
+              }
+              Box(Modifier.size(size.dp).clip(RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                  val b = bmp
+                  if (b != null) Image(b, null, Modifier.size(size.dp)) else Icon(Icons.Rounded.SportsEsports, null)
+              }
+          }
+
+          @Composable
+          fun GamesScreen() {
+              val ctx = LocalContext.current
+              val maxHz = remember { SystemInfo.maxHz(ctx) }
+              var refresh by remember { mutableStateOf(0) }
+              val all by produceState<List<AppEntry>?>(null, refresh) {
+                  value = withContext(Dispatchers.IO) { Games.launchable(ctx) }
+              }
+              val library = all?.let { Games.library(it) }
+
+              var editing by remember { mutableStateOf<Pair<String, Profile>?>(null) }
+              var picking by remember { mutableStateOf(false) }
+              var copyFrom by remember { mutableStateOf<String?>(null) }
+
+              val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+              LazyColumn(
+                  contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                  verticalArrangement = CardArrangement,
+              ) {
+                  item { ScreenHeader(L("Juegos", "Games"), L("Tu biblioteca con perfiles por juego", "Your library with per-game profiles")) }
+
+                  item {
+                      GlowCard(highlight = Store.automation) {
+                          SwitchRow(
+                              L("Automatización", "Automation"),
+                              L("Aplica el perfil al abrir un juego y restaura al salir", "Applies the profile when a game opens and restores on exit"),
+                              Store.automation,
+                          ) { on ->
+                              if (!on) {
+                                  Store.setAutomationEnabled(false); GameWatcherService.stop(ctx); return@SwitchRow
+                              }
+                              if (ShizukuManager.state != ShizukuManager.State.READY) {
+                                  Actions.show(false, L("Primero conecta Shizuku", "Connect Shizuku first")); return@SwitchRow
+                              }
+                              if (Build.VERSION.SDK_INT >= 33) notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                              if (!GameWatcherService.hasUsageAccess(ctx)) {
+                                  Actions.run(L("Conceder acceso de uso", "Grant usage access"), onOk = {
+                                      if (GameWatcherService.hasUsageAccess(ctx)) {
+                                          Store.setAutomationEnabled(true); GameWatcherService.start(ctx)
+                                      } else {
+                                          Actions.show(false, L("Concédelo manualmente en la pantalla que se abrió", "Grant it manually on the screen that opened"))
+                                          ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                      }
+                                  }) { Tweaks.grantUsageAccess() }
+                              } else {
+                                  Store.setAutomationEnabled(true); GameWatcherService.start(ctx)
+                              }
+                          }
+                          Note(L(
+                              "Consejo: usa «Jugar» para aplicar el perfil ANTES de abrir el juego. Si la resolución cambia con el juego ya abierto, algunos juegos se reinician o reacomodan la imagen.",
+                              "Tip: use «Play» to apply the profile BEFORE the game opens. If resolution changes while the game is open, some games restart or re-layout."
+                          ))
+                      }
+                  }
+
+                  item {
+                      Row(verticalAlignment = Alignment.CenterVertically) {
+                          SectionTitle(L("Biblioteca", "Library") + (library?.let { " (${it.size})" } ?: ""), Modifier.weight(1f))
+                          TextButton(onClick = { picking = true }) {
+                              Icon(Icons.Rounded.Add, null); Text(L(" Añadir app", " Add app"))
+                          }
+                      }
+                  }
+
+                  if (library == null) {
+                      item { Text(L("Buscando juegos…", "Looking for games…"), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                  } else if (library.isEmpty()) {
+                      item {
+                          GlowCard {
+                              Text(L("No se detectaron juegos.", "No games detected."), style = MaterialTheme.typography.titleMedium)
+                              Note(L("Android solo marca como juego a las apps que se declaran así. Usa «Añadir app» para agregar los tuyos.",
+                                  "Android only flags apps that declare themselves as games. Use «Add app» to add yours."))
+                          }
+                      }
+                  } else {
+                      items(library, key = { it.pkg }) { g ->
+                          val prof = Store.gameProfiles[g.pkg]
+                          var menu by remember { mutableStateOf(false) }
+                          GlowCard(highlight = Store.activeGame == g.pkg) {
+                              Row(verticalAlignment = Alignment.CenterVertically) {
+                                  AppIcon(g.pkg)
+                                  RowGap()
+                                  Column(Modifier.weight(1f)) {
+                                      Text(g.label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                      Text(
+                                          prof?.summary(maxHz) ?: L("Sin perfil (se abrirá sin cambios)", "No profile (opens unchanged)"),
+                                          style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                          maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                      )
+                                      if (prof != null && prof.auto && Store.automation) {
+                                          Text(L("⚡ Automático", "⚡ Automatic"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                                      }
+                                  }
+                                  Box {
+                                      IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, null) }
+                                      DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                          DropdownMenuItem(
+                                              text = { Text(if (prof == null) L("Crear perfil", "Create profile") else L("Editar perfil", "Edit profile")) },
+                                              leadingIcon = { Icon(Icons.Rounded.Tune, null) },
+                                              onClick = { menu = false; editing = g.pkg to (prof ?: Profile.defaultForGame(g.pkg, g.label)) })
+                                          if (prof != null) {
+                                              DropdownMenuItem(
+                                                  text = { Text(L("Copiar a otro juego", "Copy to another game")) },
+                                                  leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+                                                  onClick = { menu = false; copyFrom = g.pkg })
+                                              DropdownMenuItem(
+                                                  text = { Text(L("Restablecer perfil", "Reset profile")) },
+                                                  leadingIcon = { Icon(Icons.Rounded.SettingsBackupRestore, null) },
+                                                  onClick = {
+                                                      menu = false
+                                                      Store.setGameProfile(g.pkg, Profile.defaultForGame(g.pkg, g.label))
+                                                      Actions.show(true, L("Perfil restablecido a Equilibrado", "Profile reset to Balanced"))
+                                                  })
+                                              DropdownMenuItem(
+                                                  text = { Text(L("Eliminar perfil", "Delete profile")) },
+                                                  leadingIcon = { Icon(Icons.Rounded.Delete, null) },
+                                                  onClick = { menu = false; Store.setGameProfile(g.pkg, null) })
+                                          }
+                                          DropdownMenuItem(
+                                              text = { Text(L("Quitar de la biblioteca", "Remove from library")) },
+                                              leadingIcon = { Icon(Icons.Rounded.VisibilityOff, null) },
+                                              onClick = { menu = false; Store.removeFromLibrary(g.pkg); Store.setGameProfile(g.pkg, null) })
+                                      }
+                                  }
+                              }
+                              Gap(8)
+                              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                  PrimaryAction(if (prof != null) L("Jugar con perfil", "Play with profile") else L("Abrir", "Open"),
+                                      Icons.Rounded.PlayArrow, Modifier.weight(1f)) {
+                                      if (prof == null || ShizukuManager.state != ShizukuManager.State.READY) {
+                                          if (!Games.launch(ctx, g.pkg)) Actions.show(false, L("No se pudo abrir", "Couldn't open"))
+                                          if (prof != null) Actions.show(false, L("Shizuku no está listo: se abrió sin perfil", "Shizuku not ready: opened without profile"))
+                                      } else {
+                                          Actions.run(L("Perfil: ${g.label}", "Profile: ${g.label}"), onOk = {
+                                              Store.startSession(g.pkg, g.label)
+                                              Games.launch(ctx, g.pkg)
+                                          }) { Tweaks.apply(prof, keepPkg = g.pkg) }
+                                      }
+                                  }
+                                  if (Store.activeGame == g.pkg) {
+                                      SecondaryAction(L("Terminar", "End"), Icons.Rounded.Restore, Modifier.weight(1f)) {
+                                          Actions.run(L("Fin de sesión: ${g.label}", "Session ended: ${g.label}")) { Tweaks.restoreAll() }
+                                      }
+                                  }
+                              }
+                          }
+                      }
+                  }
+                  item { Gap(24) }
+              }
+
+              editing?.let { (pkg, p) ->
+                  ProfileEditorDialog(p, isGame = true, onDismiss = { editing = null }) {
+                      Store.setGameProfile(pkg, it); editing = null
+                      Actions.show(true, L("Perfil guardado", "Profile saved"))
+                  }
+              }
+
+              if (picking) {
+                  AppPickerDialog(all.orEmpty(), onDismiss = { picking = false }) { e ->
+                      Store.addManualGame(e.pkg)
+                      if (Store.gameProfiles[e.pkg] == null) Store.setGameProfile(e.pkg, Profile.defaultForGame(e.pkg, e.label))
+                      picking = false; refresh++
+                      Actions.show(true, L("${e.label} añadido", "${e.label} added"))
+                  }
+              }
+
+              copyFrom?.let { src ->
+                  val source = Store.gameProfiles[src]
+                  AppPickerDialog(library.orEmpty().filter { it.pkg != src }, title = L("Copiar perfil a…", "Copy profile to…"),
+                      onDismiss = { copyFrom = null }) { e ->
+                      if (source != null) Store.setGameProfile(e.pkg, source.copy(name = e.label))
+                      copyFrom = null
+                      Actions.show(true, L("Perfil copiado a ${e.label}", "Profile copied to ${e.label}"))
+                  }
+              }
+          }
+
+          @Composable
+          fun AppPickerDialog(apps: List<AppEntry>, title: String? = null, onDismiss: () -> Unit, onPick: (AppEntry) -> Unit) {
+              var q by remember { mutableStateOf("") }
+              val shown = remember(q, apps) { apps.filter { q.isBlank() || it.label.contains(q, true) || it.pkg.contains(q, true) } }
+              AlertDialog(
+                  onDismissRequest = onDismiss,
+                  title = { Text(title ?: L("Añadir a la biblioteca", "Add to library")) },
+                  text = {
+                      Column {
+                          OutlinedTextField(q, { q = it }, label = { Text(L("Buscar", "Search")) }, singleLine = true,
+                              leadingIcon = { Icon(Icons.Rounded.Search, null) }, modifier = Modifier.fillMaxWidth())
+                          Gap(8)
+                          LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                              items(shown, key = { it.pkg }) { e ->
+                                  Row(
+                                      Modifier
+                                          .fillMaxWidth()
+                                          .clip(RoundedCornerShape(12.dp))
+                                          .padding(vertical = 2.dp),
+                                      verticalAlignment = Alignment.CenterVertically,
+                                  ) {
+                                      TextButton(onClick = { onPick(e) }, modifier = Modifier.fillMaxWidth()) {
+                                          AppIcon(e.pkg, 32)
+                                          RowGap()
+                                          Column(Modifier.weight(1f)) {
+                                              Text(e.label, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurface)
+                                              Text(e.pkg, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                  color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                          }
+                                          if (e.isGame) Text("🎮")
+                                      }
+                                  }
+                              }
+                          }
+                      }
+                  },
+                  confirmButton = { TextButton(onClick = onDismiss) { Text(L("Cerrar", "Close")) } },
+              )
+          }
+          EOF
+
+          # ---------- app/src/main/java/com/ejemplo/turbo/ui/HomeScreen.kt ----------
+          cat > app/src/main/java/com/ejemplo/turbo/ui/HomeScreen.kt <<'EOF'
+          package com.ejemplo.turbo.ui
+
+          import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.rounded.*
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.Text
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.produceState
+          import androidx.compose.runtime.remember
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.dp
+          import com.ejemplo.turbo.core.Actions
+          import com.ejemplo.turbo.core.GameWatcherService
+          import com.ejemplo.turbo.core.L
+          import com.ejemplo.turbo.core.Store
+          import com.ejemplo.turbo.core.SystemInfo
+          import com.ejemplo.turbo.core.Tweaks
+          import com.ejemplo.turbo.shizuku.ShizukuManager
+          import android.content.pm.PackageManager
+          import android.os.Build
+
+          @Composable
+          fun ShizukuCard() {
+              val ctx = LocalContext.current
+              val st = ShizukuManager.state
+              val (color, title) = when (st) {
+                  ShizukuManager.State.NOT_INSTALLED -> Bad to L("Shizuku no está instalado", "Shizuku not installed")
+                  ShizukuManager.State.NOT_RUNNING -> Bad to L("Shizuku no está corriendo", "Shizuku is not running")
+                  ShizukuManager.State.NO_PERMISSION -> Warn to L("Falta dar permiso en Shizuku", "Shizuku permission missing")
+                  ShizukuManager.State.READY -> Good to L("Shizuku listo (modo ${ShizukuManager.modeLabel})", "Shizuku ready (${ShizukuManager.modeLabel} mode)")
+              }
+              GlowCard(highlight = st != ShizukuManager.State.READY) {
+                  Row(verticalAlignment = Alignment.CenterVertically) {
+                      StatusDot(color)
+                      RowGap()
+                      Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                  }
+                  if (st != ShizukuManager.State.READY) {
+                      Gap(10)
+                      PrimaryAction(L("Conectar Shizuku", "Connect Shizuku"), Icons.Rounded.Link, Modifier.fillMaxWidth()) {
+                          Actions.show(true, ShizukuManager.connect(ctx))
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          fun SessionBanner() {
+              val label = Store.activeLabel ?: return
+              GlowCard(highlight = true) {
+                  Row(verticalAlignment = Alignment.CenterVertically) {
+                      Text("🎮", style = MaterialTheme.typography.titleLarge)
+                      RowGap()
+                      Column(Modifier.weight(1f)) {
+                          Text(L("Sesión activa", "Active session"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+                          Text(label, style = MaterialTheme.typography.titleMedium)
+                      }
+                      SecondaryAction(L("Restaurar", "Restore"), Icons.Rounded.Restore) {
+                          Actions.run(L("Restaurar", "Restore")) { Tweaks.restoreAll() }
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          fun HomeScreen(goTo: (Int) -> Unit) {
+              val ctx = LocalContext.current
+              val tick = rememberTicker(3000)
+              val ram = remember(tick) { SystemInfo.ram(ctx) }
+              val bat = remember(tick) { SystemInfo.battery(ctx) }
+              val hzNow = remember(tick) { SystemInfo.refreshNow(ctx) }
+              val maxHz = remember { SystemInfo.maxHz(ctx) }
+              val size = remember(tick, Store.displayVersion) { SystemInfo.currentSize(ctx) }
+              val dpi = remember(tick, Store.displayVersion) { SystemInfo.currentDpi(ctx) }
+              val ready = ShizukuManager.state == ShizukuManager.State.READY
+              val display by produceState<Tweaks.DisplayState?>(null, ready, Store.displayVersion) {
+                  value = if (ready) runCatching { Tweaks.readDisplay() }.getOrNull() else null
+              }
+
+              Column(
+                  Modifier
+                      .verticalScroll(rememberScrollState())
+                      .padding(horizontal = 16.dp, vertical = 8.dp),
+                  verticalArrangement = CardArrangement,
+              ) {
+                  ScreenHeader("TURBO", L("Game Booster · v2.0", "Game Booster · v2.0"))
+                  ShizukuCard()
+                  SessionBanner()
+
+                  GlowCard {
+                      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                          Gauge(ram.usedFraction, "${(ram.usedFraction * 100).toInt()}%", L("RAM usada", "RAM used"))
+                          val t = bat.tempC
+                          Gauge(
+                              ((t ?: 0f) - 20f) / 30f,
+                              if (t != null) "${t.toInt()}°" else "—",
+                              L("Batería", "Battery"),
+                              color = when { t == null -> null; (t ?: 0f) >= 42f -> Bad; (t ?: 0f) >= 38f -> Warn; else -> null },
+                          )
+                          Gauge(hzNow / maxHz.toFloat(), "$hzNow", "Hz")
+                      }
+                  }
+
+                  SectionTitle(L("Acceso rápido", "Quick actions"))
+                  Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                      Store.profiles.forEach { p ->
+                          GlowCard(Modifier.weight(1f), highlight = Store.lastProfileId == p.id, onClick = {
+                              Actions.run(p.title(), confirm = true, onOk = { Store.setLastProfile(p.id); Store.startSession(null, p.title()) }) { Tweaks.apply(p) }
+                          }) {
+                              Text(p.emoji, style = MaterialTheme.typography.titleLarge)
+                              Text(p.title(), style = MaterialTheme.typography.labelLarge, maxLines = 2)
+                          }
+                      }
+                  }
+                  Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                      SecondaryAction(L("Restaurar original", "Restore original"), Icons.Rounded.Restore, Modifier.weight(1f)) {
+                          Actions.run(L("Restaurar", "Restore")) { Tweaks.restoreAll() }
+                      }
+                      SecondaryAction(L("Mis juegos", "My games"), Icons.Rounded.SportsEsports, Modifier.weight(1f)) { goTo(2) }
+                  }
+
+                  SectionTitle(L("Dispositivo", "Device"))
+                  GlowCard {
+                      InfoRow(L("Modelo", "Model"), SystemInfo.deviceModel(), icon = Icons.Rounded.PhoneAndroid)
+                      InfoRow(L("Procesador", "Processor"), "${SystemInfo.soc()} · ${SystemInfo.cores()} " + L("núcleos", "cores"), icon = Icons.Rounded.DeveloperBoard)
+                      InfoRow(L("Sistema", "System"), SystemInfo.androidVersion(), icon = Icons.Rounded.Android)
+                      InfoRow(L("RAM total", "Total RAM"), SystemInfo.fmtBytes(ram.total), Source.REAL, Icons.Rounded.Memory)
+                      InfoRow(L("RAM disponible", "Available RAM"), SystemInfo.fmtBytes(ram.avail), Source.REAL, Icons.Rounded.Memory)
+                      InfoRow(L("Temp. batería", "Battery temp."), bat.tempC?.let { "%.1f °C".format(it) } ?: "—",
+                          if (bat.tempC != null) Source.REAL else Source.NA, Icons.Rounded.Thermostat)
+                      InfoRow(L("Frecuencia", "Refresh rate"), L("$hzNow Hz (máx. $maxHz)", "$hzNow Hz (max $maxHz)"), Source.REAL, Icons.Rounded.Speed)
+                      InfoRow(L("Resolución actual", "Current resolution"), "${size.first}x${size.second}", Source.REAL, Icons.Rounded.AspectRatio)
+                      InfoRow(L("DPI actual", "Current DPI"), "$dpi", Source.REAL, Icons.Rounded.ZoomIn)
+                      display?.let {
+                          InfoRow(L("Resolución física", "Physical resolution"), "${it.physW}x${it.physH} · ${it.physDpi} dpi", Source.REAL, Icons.Rounded.Tv)
+                      }
+                  }
+
+                  SectionTitle(L("Permisos", "Permissions"))
+                  GlowCard {
+                      PermRow(L("Shizuku", "Shizuku"), ready)
+                      PermRow(L("Acceso de uso (automatización)", "Usage access (automation)"), remember(tick) { GameWatcherService.hasUsageAccess(ctx) })
+                      val notif = remember(tick) {
+                          Build.VERSION.SDK_INT < 33 || ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                      }
+                      PermRow(L("Notificaciones", "Notifications"), notif)
+                      Note(L("Gestiona los permisos en Herramientas › Diagnóstico.", "Manage permissions in Tools › Diagnostics."))
+                  }
+                  Gap(24)
+              }
+          }
+
+          @Composable
+          fun PermRow(name: String, ok: Boolean) {
+              Row(Modifier.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                  StatusDot(if (ok) Good else Warn)
+                  RowGap()
+                  Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                  Text(if (ok) L("Concedido", "Granted") else L("Pendiente", "Pending"),
+                      style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
+                      color = if (ok) Good else Warn)
+              }
+          }
+          EOF
+
+          # ---------- app/src/main/java/com/ejemplo/turbo/ui/PerformanceScreen.kt ----------
+          cat > app/src/main/java/com/ejemplo/turbo/ui/PerformanceScreen.kt <<'EOF'
+          package com.ejemplo.turbo.ui
+
+          import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.rounded.*
+          import androidx.compose.material3.Icon
+          import androidx.compose.material3.IconButton
+          import androidx.compose.material3.LinearProgressIndicator
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.Text
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.LaunchedEffect
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.unit.dp
+          import com.ejemplo.turbo.core.Actions
+          import com.ejemplo.turbo.core.L
+          import com.ejemplo.turbo.core.Profile
+          import com.ejemplo.turbo.core.Store
+          import com.ejemplo.turbo.core.SystemInfo
+          import com.ejemplo.turbo.core.Tweaks
+          import com.ejemplo.turbo.shizuku.ShizukuManager
+          import kotlinx.coroutines.delay
+
+          @Composable
+          fun PerformanceScreen() {
+              val ctx = LocalContext.current
+              val maxHz = remember { SystemInfo.maxHz(ctx) }
+              var editing by remember { mutableStateOf<Profile?>(null) }
+
+              Column(
+                  Modifier
+                      .verticalScroll(rememberScrollState())
+                      .padding(horizontal = 16.dp, vertical = 8.dp),
+                  verticalArrangement = CardArrangement,
+              ) {
+                  ScreenHeader(L("Rendimiento", "Performance"), L("Perfiles y monitor en tiempo real", "Profiles and live monitor"))
+
+                  SectionTitle(L("Perfiles", "Profiles"))
+                  Store.profiles.forEach { p ->
+                      GlowCard(highlight = Store.lastProfileId == p.id) {
+                          Row(verticalAlignment = Alignment.CenterVertically) {
+                              Text(p.emoji, style = MaterialTheme.typography.headlineMedium)
+                              RowGap()
+                              Column(Modifier.weight(1f)) {
+                                  Text(p.title(), style = MaterialTheme.typography.titleMedium)
+                                  Text(p.summary(maxHz), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                              }
+                              IconButton(onClick = { editing = p }) { Icon(Icons.Rounded.Tune, L("Editar", "Edit")) }
+                          }
+                          Gap(8)
+                          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                              PrimaryAction(L("Aplicar", "Apply"), Icons.Rounded.Bolt, Modifier.weight(1f)) {
+                                  Actions.run(p.title(), confirm = true, onOk = {
+                                      Store.setLastProfile(p.id); Store.startSession(null, p.title())
+                                  }) { Tweaks.apply(p) }
+                              }
+                              SecondaryAction(L("Valores de fábrica", "Defaults"), Icons.Rounded.SettingsBackupRestore, Modifier.weight(1f)) {
+                                  Store.resetProfile(p.id)
+                                  Actions.show(true, L("Perfil restablecido", "Profile reset"))
+                              }
+                          }
+                      }
+                  }
+                  Note(L(
+                      "Bajar la resolución reduce el trabajo de la GPU y suele dar más estabilidad, pero no se puede garantizar un aumento de FPS: depende de cada juego y del límite térmico del equipo. Todo se puede revertir con Restaurar.",
+                      "Lowering resolution reduces GPU load and often improves stability, but higher FPS can't be guaranteed: it depends on each game and the device's thermal limits. Everything can be reverted with Restore."
+                  ))
+
+                  SectionTitle(L("Monitor", "Monitor"))
+                  Monitor()
+                  Gap(24)
+              }
+
+              editing?.let { p ->
+                  ProfileEditorDialog(p, isGame = false, onDismiss = { editing = null }) {
+                      Store.saveProfile(it); editing = null
+                      Actions.show(true, L("Perfil guardado", "Profile saved"))
+                  }
+              }
+          }
+
+          /** Monitor de rendimiento: solo métricas reales; se detiene al salir de la pantalla. */
+          @Composable
+          fun Monitor() {
+              val ctx = LocalContext.current
+              val tick = rememberTicker(2000)
+              val ram = remember(tick) { SystemInfo.ram(ctx) }
+              val bat = remember(tick) { SystemInfo.battery(ctx) }
+              val thermal = remember(tick) { SystemInfo.thermalStatus(ctx) }
+              val headroom = remember(tick) { SystemInfo.thermalHeadroom(ctx) }
+              val hzNow = remember(tick) { SystemInfo.refreshNow(ctx) }
+              val ready = ShizukuManager.state == ShizukuManager.State.READY
+
+              var cpuUsage by remember { mutableStateOf<Float?>(null) }
+              var freqs by remember { mutableStateOf<List<Int?>?>(null) }
+              var gpu by remember { mutableStateOf<String?>(null) }
+
+              // Lecturas vía Shizuku: un solo comando cada 2 s, solo mientras esta pantalla está visible
+              LaunchedEffect(ready) {
+                  if (!ready) {
+                      freqs = SystemInfo.cpuFreqsDirect(); return@LaunchedEffect
+                  }
+                  gpu = runCatching {
+                      ShizukuManager.exec("dumpsys SurfaceFlinger | grep -m1 GLES").substringAfter("GLES:").trim().ifBlank { null }
+                  }.getOrNull()
+                  var prev: Pair<Long, Long>? = null
+                  while (true) {
+                      runCatching {
+                          val out = ShizukuManager.exec(
+                              "head -1 /proc/stat; echo ---; for c in /sys/devices/system/cpu/cpu[0-9]*; do cat \$c/cpufreq/scaling_cur_freq 2>/dev/null || echo x; done"
+                          )
+                          val (stat, fr) = out.split("---").let { it[0] to it.getOrElse(1) { "" } }
+                          SystemInfo.parseProcStat(stat.trim())?.let { cur ->
+                              prev?.let { p ->
+                                  val dt = cur.first - p.first
+                                  val di = cur.second - p.second
+                                  if (dt > 0) cpuUsage = (1f - di.toFloat() / dt).coerceIn(0f, 1f)
+                              }
+                              prev = cur
+                          }
+                          freqs = fr.lines().map { it.trim() }.filter { it.isNotEmpty() }.map { it.toIntOrNull()?.div(1000) }
+                      }
+                      delay(2000)
+                  }
+              }
+
+              GlowCard {
+                  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                      Gauge(ram.usedFraction, "${(ram.usedFraction * 100).toInt()}%", "RAM")
+                      Gauge(cpuUsage ?: 0f, cpuUsage?.let { "${(it * 100).toInt()}%" } ?: "—", "CPU")
+                      Gauge(((bat.tempC ?: 0f) - 20f) / 30f, bat.tempC?.let { "${it.toInt()}°" } ?: "—", L("Batería", "Battery"))
+                  }
+              }
+              GlowCard {
+                  InfoRow(L("RAM usada", "RAM used"), "${SystemInfo.fmtBytes(ram.total - ram.avail)} / ${SystemInfo.fmtBytes(ram.total)}", Source.REAL, Icons.Rounded.Memory)
+                  if (ram.low) Note(L("Android reporta memoria baja", "Android reports low memory"), Warn)
+                  InfoRow(L("Uso de CPU", "CPU usage"), cpuUsage?.let { "${(it * 100).toInt()} %" } ?: L("Requiere Shizuku", "Needs Shizuku"),
+                      if (cpuUsage != null) Source.REAL else Source.NA, Icons.Rounded.DeveloperBoard)
+                  InfoRow(L("Procesador", "Processor"), "${SystemInfo.soc()} · ${SystemInfo.cores()} " + L("núcleos", "cores"), Source.REAL, Icons.Rounded.DeveloperBoard)
+                  InfoRow("GPU", gpu ?: L("No accesible", "Not accessible"), if (gpu != null) Source.REAL else Source.NA, Icons.Rounded.Gamepad)
+                  InfoRow(L("Temp. batería", "Battery temp."), bat.tempC?.let { "%.1f °C".format(it) } ?: "—",
+                      if (bat.tempC != null) Source.REAL else Source.NA, Icons.Rounded.Thermostat)
+                  InfoRow(L("Estado térmico", "Thermal status"), SystemInfo.thermalLabel(thermal),
+                      if (thermal != null) Source.REAL else Source.NA, Icons.Rounded.Whatshot)
+                  headroom?.let {
+                      InfoRow(L("Margen térmico (10 s)", "Thermal headroom (10 s)"), "${(it * 100).toInt()} %", Source.ESTIMATE, Icons.Rounded.Whatshot)
+                      LinearProgressIndicator(progress = { it.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                          color = if (it >= 0.9f) Bad else if (it >= 0.7f) Warn else Good)
+                  }
+                  InfoRow(L("Frecuencia de pantalla", "Screen refresh rate"), "$hzNow Hz", Source.REAL, Icons.Rounded.Speed)
+                  InfoRow("FPS", L("No disponible", "Not available"), Source.NA, Icons.Rounded.Videocam)
+                  Note(L(
+                      "Android no ofrece una forma pública y fiable de medir los FPS de otra app; mostrar un número sería inventarlo. La frecuencia de pantalla no equivale a los FPS del juego.",
+                      "Android has no public, reliable way to measure another app's FPS; showing a number would be made up. Screen refresh rate is not the game's FPS."
+                  ))
+              }
+              freqs?.let { list ->
+                  GlowCard {
+                      Text(L("Frecuencia por núcleo", "Per-core frequency"), style = MaterialTheme.typography.titleMedium)
+                      Gap(6)
+                      val top = list.filterNotNull().maxOrNull()?.coerceAtLeast(1) ?: 1
+                      list.forEachIndexed { i, f ->
+                          Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 3.dp)) {
+                              Text("CPU$i", Modifier.padding(end = 8.dp), style = MaterialTheme.typography.labelMedium)
+                              LinearProgressIndicator(progress = { (f ?: 0) / top.toFloat() }, modifier = Modifier.weight(1f))
+                              Text(f?.let { " $it MHz" } ?: L(" apagado", " offline"), style = MaterialTheme.typography.labelMedium)
+                          }
+                      }
+                      Note(L("Lectura real de /sys (escala relativa al núcleo más rápido en este momento).", "Real reading from /sys (scale relative to the fastest core right now)."))
+                  }
+              }
+          }
+          EOF
+
+          # ---------- app/src/main/java/com/ejemplo/turbo/ui/ProfileEditor.kt ----------
+          cat > app/src/main/java/com/ejemplo/turbo/ui/ProfileEditor.kt <<'EOF'
+          @file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+
+          package com.ejemplo.turbo.ui
+
+          import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.ExperimentalLayoutApi
+          import androidx.compose.foundation.layout.FlowRow
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.heightIn
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.text.KeyboardOptions
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material3.AlertDialog
+          import androidx.compose.material3.ExperimentalMaterial3Api
+          import androidx.compose.material3.FilterChip
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.OutlinedTextField
+          import androidx.compose.material3.Slider
+          import androidx.compose.material3.Text
+          import androidx.compose.material3.TextButton
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableFloatStateOf
+          import androidx.compose.runtime.mutableIntStateOf
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.text.input.KeyboardType
+          import androidx.compose.ui.unit.dp
+          import com.ejemplo.turbo.core.L
+          import com.ejemplo.turbo.core.Profile
+          import com.ejemplo.turbo.core.SystemInfo
+          import kotlin.math.roundToInt
+
+          /**
+           * Editor de perfil (globales y por juego). No aplica nada: solo guarda.
+           */
+          @Composable
+          fun ProfileEditorDialog(
+              initial: Profile,
+              isGame: Boolean,
+              onDismiss: () -> Unit,
+              onSave: (Profile) -> Unit,
+          ) {
+              val ctx = LocalContext.current
+              val supported = remember { SystemInfo.supportedHz(ctx) }
+              val maxHz = supported.maxOrNull() ?: 60
+
+              var scale by remember { mutableFloatStateOf(initial.scalePct.toFloat()) }
+              var custom by remember { mutableStateOf(initial.usesCustomRes) }
+              var w by remember { mutableStateOf(if (initial.customW > 0) initial.customW.toString() else "") }
+              var h by remember { mutableStateOf(if (initial.customH > 0) initial.customH.toString() else "") }
+              var d by remember { mutableStateOf(if (initial.customDpi > 0) initial.customDpi.toString() else "") }
+              var hz by remember { mutableIntStateOf(initial.hz) }
+              var anim by remember { mutableFloatStateOf(initial.animScale) }
+              var perf by remember { mutableStateOf(initial.perfMode) }
+              var trim by remember { mutableStateOf(initial.trimMemory) }
+              var kill by remember { mutableStateOf(initial.killBackground) }
+              var dnd by remember { mutableStateOf(initial.dnd) }
+              var auto by remember { mutableStateOf(initial.auto) }
+              var error by remember { mutableStateOf<String?>(null) }
+
+              AlertDialog(
+                  onDismissRequest = onDismiss,
+                  title = { Text("${initial.emoji} ${initial.title()}") },
+                  text = {
+                      Column(
+                          Modifier
+                              .heightIn(max = 520.dp)
+                              .verticalScroll(rememberScrollState())
+                      ) {
+                          Text(L("Resolución", "Resolution"), style = MaterialTheme.typography.titleMedium)
+                          SwitchRow(L("Resolución personalizada", "Custom resolution"), L("Ancho, alto y DPI exactos", "Exact width, height and DPI"), custom) { custom = it }
+                          if (!custom) {
+                              val pct = scale.roundToInt()
+                              Text(
+                                  if (pct >= 100) L("100 % · resolución original", "100 % · original resolution")
+                                  else L("$pct % de la resolución física", "$pct % of physical resolution"),
+                                  style = MaterialTheme.typography.bodyMedium,
+                              )
+                              Slider(value = scale, onValueChange = { scale = it }, valueRange = 50f..100f, steps = 9)
+                          } else {
+                              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                  NumField(w, L("Ancho", "Width"), Modifier.weight(1f)) { w = it }
+                                  NumField(h, L("Alto", "Height"), Modifier.weight(1f)) { h = it }
+                                  NumField(d, "DPI", Modifier.weight(1f)) { d = it }
+                              }
+                              Note(L("Se valida contra tu pantalla al aplicar.", "Validated against your screen when applied."))
+                          }
+
+                          Gap()
+                          Text(L("Frecuencia de actualización", "Refresh rate"), style = MaterialTheme.typography.titleMedium)
+                          FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                              FilterChip(hz == Profile.HZ_KEEP, { hz = Profile.HZ_KEEP }, { Text(L("Sin cambio", "No change")) })
+                              FilterChip(hz == Profile.HZ_MAX, { hz = Profile.HZ_MAX }, { Text(L("Máximo ($maxHz)", "Max ($maxHz)")) })
+                              supported.forEach { v ->
+                                  FilterChip(hz == v, { hz = v }, { Text("$v Hz") })
+                              }
+                          }
+
+                          Gap()
+                          Text(L("Animaciones del sistema", "System animations"), style = MaterialTheme.typography.titleMedium)
+                          FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                              listOf(Profile.ANIM_KEEP to L("Sin cambio", "No change"), 0f to L("Apagadas", "Off"), 0.5f to "0.5x", 1f to "1x")
+                                  .forEach { (v, t) -> FilterChip(anim == v, { anim = v }, { Text(t) }) }
+                          }
+
+                          Gap()
+                          Text(L("Extras", "Extras"), style = MaterialTheme.typography.titleMedium)
+                          SwitchRow(L("Modo rendimiento fijo", "Fixed performance mode"), L("Solo si el fabricante lo soporta", "Only if the vendor supports it"), perf) { perf = it }
+                          SwitchRow(L("Liberar memoria", "Free memory"), L("Cierra procesos en caché (seguro)", "Kills cached processes (safe)"), trim) { trim = it }
+                          SwitchRow(L("Cerrar apps en segundo plano", "Close background apps"), L("Fuerza el cierre de apps de terceros (música, mensajería…)", "Force-stops third-party apps (music, chat…)"), kill) { kill = it }
+                          SwitchRow(L("No molestar", "Do Not Disturb"), L("Modo prioridad durante la sesión", "Priority mode during the session"), dnd) { dnd = it }
+                          if (isGame) {
+                              SwitchRow(L("Aplicar automáticamente", "Apply automatically"), L("Al abrir el juego (requiere automatización)", "When the game opens (needs automation)"), auto) { auto = it }
+                          }
+                          error?.let { Note(it, Bad) }
+                      }
+                  },
+                  confirmButton = {
+                      TextButton(onClick = {
+                          val cw = w.toIntOrNull() ?: 0
+                          val ch = h.toIntOrNull() ?: 0
+                          val cd = d.toIntOrNull() ?: 0
+                          if (custom && (cw <= 0 || ch <= 0 || cd <= 0)) {
+                              error = L("Completa ancho, alto y DPI", "Fill in width, height and DPI"); return@TextButton
+                          }
+                          onSave(
+                              initial.copy(
+                                  scalePct = scale.roundToInt().coerceIn(50, 100),
+                                  customW = if (custom) cw else 0,
+                                  customH = if (custom) ch else 0,
+                                  customDpi = if (custom) cd else 0,
+                                  hz = hz, animScale = anim, perfMode = perf, trimMemory = trim,
+                                  killBackground = kill, dnd = dnd, auto = auto,
+                              )
+                          )
+                      }) { Text(L("Guardar", "Save")) }
+                  },
+                  dismissButton = { TextButton(onClick = onDismiss) { Text(L("Cancelar", "Cancel")) } },
+              )
+          }
+
+          @Composable
+          fun NumField(value: String, label: String, modifier: Modifier = Modifier, onChange: (String) -> Unit) {
+              OutlinedTextField(
+                  value = value,
+                  onValueChange = { v -> onChange(v.filter { it.isDigit() }.take(5)) },
+                  label = { Text(label) },
+                  singleLine = true,
+                  keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                  modifier = modifier.fillMaxWidth().padding(vertical = 2.dp),
+              )
+          }
+          EOF
+
+          # ---------- app/src/main/java/com/ejemplo/turbo/ui/SettingsScreen.kt ----------
+          cat > app/src/main/java/com/ejemplo/turbo/ui/SettingsScreen.kt <<'EOF'
+          @file:OptIn(ExperimentalLayoutApi::class)
+
+          package com.ejemplo.turbo.ui
+
+          import android.os.Build
+          import androidx.activity.compose.rememberLauncherForActivityResult
+          import androidx.activity.result.contract.ActivityResultContracts
+          import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.ExperimentalLayoutApi
+          import androidx.compose.foundation.layout.FlowRow
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.rounded.*
+          import androidx.compose.material3.AlertDialog
+          import androidx.compose.material3.FilterChip
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.Text
+          import androidx.compose.material3.TextButton
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.platform.LocalClipboardManager
+          import androidx.compose.ui.text.AnnotatedString
+          import androidx.compose.ui.unit.dp
+          import com.ejemplo.turbo.BuildConfig
+          import com.ejemplo.turbo.core.Actions
+          import com.ejemplo.turbo.core.L
+          import com.ejemplo.turbo.core.Store
+          import com.ejemplo.turbo.core.Tweaks
+          import com.ejemplo.turbo.shizuku.ShizukuManager
+
+          @Composable
+          fun SettingsScreen() {
+              val clipboard = LocalClipboardManager.current
+              var showChangelog by remember { mutableStateOf(false) }
+              var confirmRestore by remember { mutableStateOf(false) }
+              val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+                  Store.setNotify(granted)
+              }
+
+              Column(
+                  Modifier
+                      .verticalScroll(rememberScrollState())
+                      .padding(horizontal = 16.dp, vertical = 8.dp),
+                  verticalArrangement = CardArrangement,
+              ) {
+                  ScreenHeader(L("Ajustes", "Settings"), L("Personaliza Turbo", "Customize Turbo"))
+
+                  SectionTitle(L("Apariencia", "Appearance"))
+                  GlowCard {
+                      Text(L("Tema", "Theme"), style = MaterialTheme.typography.titleMedium)
+                      FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                          listOf("dark" to L("Oscuro", "Dark"), "light" to L("Claro", "Light"), "system" to L("Sistema", "System"))
+                              .forEach { (k, t) -> FilterChip(Store.theme == k, { Store.setThemeMode(k) }, { Text(t) }) }
+                      }
+                      Gap(8)
+                      Text(L("Idioma", "Language"), style = MaterialTheme.typography.titleMedium)
+                      FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                          listOf("es" to "Español", "en" to "English")
+                              .forEach { (k, t) -> FilterChip(com.ejemplo.turbo.core.Lang.code == k, { Store.setLanguage(k) }, { Text(t) }) }
+                      }
+                  }
+
+                  SectionTitle(L("Notificaciones", "Notifications"))
+                  GlowCard {
+                      SwitchRow(
+                          L("Avisar al aplicar o restaurar perfiles", "Notify when profiles apply or restore"),
+                          L("Solo con la automatización activa", "Only while automation is on"),
+                          Store.notifyOnApply,
+                      ) { on ->
+                          if (on && Build.VERSION.SDK_INT >= 33) notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                          else Store.setNotify(on)
+                      }
+                  }
+
+                  SectionTitle("Shizuku")
+                  ShizukuCard()
+
+                  SectionTitle(L("Copia de seguridad", "Backup"))
+                  GlowCard {
+                      Text(L("Exporta tus perfiles y biblioteca como texto para guardarlos o pasarlos a otro teléfono.",
+                          "Export your profiles and library as text to keep them or move them to another phone."),
+                          style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                      Gap(8)
+                      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                          SecondaryAction(L("Exportar", "Export"), Icons.Rounded.Upload, Modifier.weight(1f)) {
+                              clipboard.setText(AnnotatedString(Store.exportJson()))
+                              Actions.show(true, L("Copia copiada al portapapeles", "Backup copied to clipboard"))
+                          }
+                          SecondaryAction(L("Importar", "Import"), Icons.Rounded.Download, Modifier.weight(1f)) {
+                              val txt = clipboard.getText()?.text
+                              if (txt.isNullOrBlank()) {
+                                  Actions.show(false, L("Copia primero el texto de la copia", "Copy the backup text first"))
+                              } else {
+                                  runCatching { Store.importJson(txt) }
+                                      .onSuccess { Actions.show(true, L("$it perfiles importados", "$it profiles imported")) }
+                                      .onFailure { Actions.show(false, L("Texto no válido: ", "Invalid text: ") + it.message) }
+                              }
+                          }
+                      }
+                  }
+
+                  SectionTitle(L("Restauración general", "Full restore"))
+                  GlowCard {
+                      Text(Tweaks.originalsSummary() ?: L("No hay cambios pendientes: tu sistema está con sus valores originales.",
+                          "Nothing pending: your system has its original values."),
+                          style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                      Gap(8)
+                      PrimaryAction(L("Restaurar todo a original", "Restore everything"), Icons.Rounded.Restore, Modifier.fillMaxWidth()) {
+                          confirmRestore = true
+                      }
+                  }
+
+                  SectionTitle(L("Acerca de", "About"))
+                  GlowCard {
+                      InfoRow(L("Versión", "Version"), "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                      InfoRow(L("Paquete", "Package"), BuildConfig.APPLICATION_ID)
+                      InfoRow(L("Shizuku", "Shizuku"), if (ShizukuManager.version > 0) "API ${ShizukuManager.version}" else "—")
+                      Note(L("Turbo usa Shizuku (sin root) para cambiar resolución, DPI, Hz y animaciones. Todo cambio se guarda antes y se puede revertir.",
+                          "Turbo uses Shizuku (no root) to change resolution, DPI, Hz and animations. Every change is backed up first and can be reverted."))
+                      TextButton(onClick = { showChangelog = true }) { Text(L("Ver registro de cambios", "View changelog")) }
+                  }
+                  Gap(24)
+              }
+
+              if (confirmRestore) {
+                  AlertDialog(
+                      onDismissRequest = { confirmRestore = false },
+                      title = { Text(L("¿Restaurar todo?", "Restore everything?")) },
+                      text = { Text(L("Resolución, DPI, Hz, animaciones, No molestar y modo rendimiento volverán a como estaban antes de usar Turbo.",
+                          "Resolution, DPI, Hz, animations, Do Not Disturb and performance mode will return to how they were before Turbo.")) },
+                      confirmButton = {
+                          TextButton(onClick = {
+                              confirmRestore = false
+                              Actions.run(L("Restaurar", "Restore")) { Tweaks.restoreAll() }
+                          }) { Text(L("Restaurar", "Restore")) }
+                      },
+                      dismissButton = { TextButton(onClick = { confirmRestore = false }) { Text(L("Cancelar", "Cancel")) } },
+                  )
+              }
+
+              if (showChangelog) {
+                  AlertDialog(
+                      onDismissRequest = { showChangelog = false },
+                      title = { Text(L("Novedades", "What's new")) },
+                      text = { Text(CHANGELOG) },
+                      confirmButton = { TextButton(onClick = { showChangelog = false }) { Text("OK") } },
+                  )
+              }
+          }
+
+          private val CHANGELOG: String
+              get() = L(
+                  """
+                  v2.0
+                  • Interfaz nueva en Jetpack Compose con 5 secciones y tema oscuro/claro.
+                  • Panel con datos reales del equipo y monitor (RAM, CPU, GPU, temperatura, estado térmico).
+                  • Perfil nuevo «Ahorro de energía»; los 3 perfiles se pueden editar.
+                  • Biblioteca de juegos con perfiles por juego y automatización.
+                  • Shizuku mediante UserService oficial (con respaldo al método anterior).
+                  • Validación de resolución/DPI, reversión si el sistema rechaza un cambio y recuperación si la app se cierra durante la confirmación.
+                  • No molestar, modo concentración, diagnóstico, historial y copia de seguridad.
+                  • Español e inglés.
+
+                  v1.1
+                  • Perfiles Máximo y Equilibrado, resolución personalizada, Hz y limpieza.
+                  """.trimIndent(),
+                  """
+                  v2.0
+                  • New Jetpack Compose UI with 5 sections and dark/light theme.
+                  • Dashboard with real device data and a monitor (RAM, CPU, GPU, temperature, thermal status).
+                  • New «Battery saver» profile; all 3 profiles are editable.
+                  • Game library with per-game profiles and automation.
+                  • Shizuku via the official UserService (with fallback to the old method).
+                  • Resolution/DPI validation, revert if the system rejects a change, and recovery if the app closes during confirmation.
+                  • Do Not Disturb, focus mode, diagnostics, history and backup.
+                  • Spanish and English.
+
+                  v1.1
+                  • Max and Balanced profiles, custom resolution, Hz and cleanup.
+                  """.trimIndent()
+              )
+          EOF
+
+          # ---------- app/src/main/java/com/ejemplo/turbo/ui/Theme.kt ----------
+          cat > app/src/main/java/com/ejemplo/turbo/ui/Theme.kt <<'EOF'
+          package com.ejemplo.turbo.ui
+
+          import androidx.compose.foundation.isSystemInDarkTheme
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.Typography
+          import androidx.compose.material3.darkColorScheme
+          import androidx.compose.material3.lightColorScheme
+          import androidx.compose.runtime.Composable
+          import androidx.compose.ui.graphics.Brush
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.text.TextStyle
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.sp
+          import com.ejemplo.turbo.core.Store
+
+          val ElectricBlue = Color(0xFF2979FF)
+          val NeonCyan = Color(0xFF00E5FF)
+          val Good = Color(0xFF22D39B)
+          val Warn = Color(0xFFFFB547)
+          val Bad = Color(0xFFFF5370)
+
+          val TurboGradient: Brush get() = Brush.linearGradient(listOf(ElectricBlue, NeonCyan))
+
+          private val Dark = darkColorScheme(
+              primary = Color(0xFF3D8BFF),
+              onPrimary = Color.White,
+              primaryContainer = Color(0xFF0E2A57),
+              onPrimaryContainer = Color(0xFFD6E4FF),
+              secondary = NeonCyan,
+              onSecondary = Color(0xFF00363D),
+              secondaryContainer = Color(0xFF00363D),
+              onSecondaryContainer = Color(0xFFB8F6FF),
+              tertiary = Color(0xFF7C9CFF),
+              background = Color(0xFF060A12),
+              onBackground = Color(0xFFE6EDF7),
+              surface = Color(0xFF0B1220),
+              onSurface = Color(0xFFE6EDF7),
+              surfaceVariant = Color(0xFF16213A),
+              onSurfaceVariant = Color(0xFF9FB0C8),
+              surfaceContainerLowest = Color(0xFF05080F),
+              surfaceContainerLow = Color(0xFF0A111E),
+              surfaceContainer = Color(0xFF0D1627),
+              surfaceContainerHigh = Color(0xFF121D33),
+              surfaceContainerHighest = Color(0xFF17243D),
+              outline = Color(0xFF2A3A58),
+              outlineVariant = Color(0xFF1C2A44),
+              error = Bad,
+          )
+
+          private val Light = lightColorScheme(
+              primary = Color(0xFF1565FF),
+              onPrimary = Color.White,
+              primaryContainer = Color(0xFFD9E5FF),
+              onPrimaryContainer = Color(0xFF001A43),
+              secondary = Color(0xFF0097B2),
+              onSecondary = Color.White,
+              secondaryContainer = Color(0xFFC9F4FB),
+              onSecondaryContainer = Color(0xFF001F25),
+              background = Color(0xFFF2F5FA),
+              onBackground = Color(0xFF0B1220),
+              surface = Color.White,
+              onSurface = Color(0xFF0B1220),
+              surfaceVariant = Color(0xFFE4EAF3),
+              onSurfaceVariant = Color(0xFF4A5A72),
+              surfaceContainerLowest = Color.White,
+              surfaceContainerLow = Color(0xFFF7F9FC),
+              surfaceContainer = Color(0xFFEEF2F8),
+              surfaceContainerHigh = Color(0xFFE8EDF5),
+              surfaceContainerHighest = Color(0xFFE2E8F1),
+              outline = Color(0xFFB7C3D6),
+              outlineVariant = Color(0xFFD5DDE9),
+              error = Color(0xFFD32F4A),
+          )
+
+          private val Type = Typography(
+              headlineMedium = TextStyle(fontSize = 26.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp),
+              titleLarge = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold),
+              titleMedium = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+              bodyLarge = TextStyle(fontSize = 15.sp),
+              bodyMedium = TextStyle(fontSize = 14.sp),
+              bodySmall = TextStyle(fontSize = 12.sp),
+              labelLarge = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+              labelMedium = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+              labelSmall = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp),
+          )
+
+          @Composable
+          fun isDarkTheme(): Boolean = when (Store.theme) {
+              "light" -> false
+              "system" -> isSystemInDarkTheme()
+              else -> true
+          }
+
+          @Composable
+          fun TurboTheme(content: @Composable () -> Unit) {
+              MaterialTheme(
+                  colorScheme = if (isDarkTheme()) Dark else Light,
+                  typography = Type,
+                  content = content,
+              )
+          }
+          EOF
+
+          # ---------- app/src/main/java/com/ejemplo/turbo/ui/ToolsScreen.kt ----------
+          cat > app/src/main/java/com/ejemplo/turbo/ui/ToolsScreen.kt <<'EOF'
+          @file:OptIn(ExperimentalLayoutApi::class)
+
+          package com.ejemplo.turbo.ui
+
+          import android.content.Intent
+          import android.provider.Settings
+          import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.ExperimentalLayoutApi
+          import androidx.compose.foundation.layout.FlowRow
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.rounded.*
+          import androidx.compose.material3.AlertDialog
+          import androidx.compose.material3.AssistChip
+          import androidx.compose.material3.Icon
+          import androidx.compose.material3.IconButton
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.OutlinedTextField
+          import androidx.compose.material3.Text
+          import androidx.compose.material3.TextButton
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.produceState
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.rememberCoroutineScope
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.dp
+          import com.ejemplo.turbo.core.Actions
+          import com.ejemplo.turbo.core.GameWatcherService
+          import com.ejemplo.turbo.core.L
+          import com.ejemplo.turbo.core.SavedRes
+          import com.ejemplo.turbo.core.Store
+          import com.ejemplo.turbo.core.SystemInfo
+          import com.ejemplo.turbo.core.Tweaks
+          import com.ejemplo.turbo.shizuku.ShizukuManager
+          import kotlinx.coroutines.launch
+          import java.text.SimpleDateFormat
+          import java.util.Date
+          import java.util.Locale
+
+          @Composable
+          fun ToolsScreen() {
+              Column(
+                  Modifier
+                      .verticalScroll(rememberScrollState())
+                      .padding(horizontal = 16.dp, vertical = 8.dp),
+                  verticalArrangement = CardArrangement,
+              ) {
+                  ScreenHeader(L("Herramientas", "Tools"), L("Pantalla, partidas y diagnóstico", "Display, gaming and diagnostics"))
+                  DisplayTools()
+                  RefreshTools()
+                  FocusTools()
+                  Diagnostics()
+                  HistoryCard()
+                  Gap(24)
+              }
+          }
+
+          // ---------------- Pantalla ----------------
+
+          @Composable
+          private fun DisplayTools() {
+              val ready = ShizukuManager.state == ShizukuManager.State.READY
+              val ds by produceState<Tweaks.DisplayState?>(null, ready, Store.displayVersion) {
+                  value = if (ready) runCatching { Tweaks.readDisplay() }.getOrNull() else null
+              }
+              var w by remember { mutableStateOf("") }
+              var h by remember { mutableStateOf("") }
+              var d by remember { mutableStateOf("") }
+              var saveName by remember { mutableStateOf<String?>(null) }
+
+              SectionTitle(L("Resolución y DPI", "Resolution & DPI"))
+              GlowCard {
+                  val s = ds
+                  if (s == null) {
+                      Text(L("Conecta Shizuku para leer y cambiar la pantalla.", "Connect Shizuku to read and change the display."),
+                          color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  } else {
+                      InfoRow(L("Original (física)", "Original (physical)"), "${s.physW}x${s.physH} · ${s.physDpi} dpi", Source.REAL)
+                      InfoRow(L("Actual", "Current"), "${s.curW}x${s.curH} · ${s.curDpi} dpi" +
+                          (if (s.overW != null || s.overDpi != null) L(" (modificada)", " (modified)") else ""), Source.REAL)
+                      Tweaks.originalsSummary()?.let { InfoRow(L("Copia de originales", "Saved originals"), it) }
+
+                      Gap(8)
+                      Text(L("Predefinidas", "Presets"), style = MaterialTheme.typography.titleMedium)
+                      FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                          listOf(90, 80, 75, 66, 60, 50).forEach { pct ->
+                              val f = pct / 100f
+                              val pw = (s.physW * f).toInt() / 2 * 2
+                              val ph = (s.physH * f).toInt() / 2 * 2
+                              val pd = (s.physDpi * f).toInt()
+                              AssistChip(onClick = { w = "$pw"; h = "$ph"; d = "$pd" }, label = { Text("$pct % · ${pw}x$ph") })
+                          }
+                      }
+
+                      Gap(8)
+                      Text(L("Personalizada", "Custom"), style = MaterialTheme.typography.titleMedium)
+                      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                          NumField(w, L("Ancho (ej. 720)", "Width (e.g. 720)"), Modifier.weight(1f)) { w = it }
+                          NumField(h, L("Alto (ej. 1600)", "Height (e.g. 1600)"), Modifier.weight(1f)) { h = it }
+                          NumField(d, L("DPI (ej. 280)", "DPI (e.g. 280)"), Modifier.weight(1f)) { d = it }
+                      }
+                      Gap(8)
+                      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                          PrimaryAction(L("Aplicar", "Apply"), Icons.Rounded.Check, Modifier.weight(1f)) {
+                              val ww = w.toIntOrNull(); val hh = h.toIntOrNull(); val dd = d.toIntOrNull()
+                              if (ww == null || hh == null || dd == null) {
+                                  Actions.show(false, L("Completa los tres valores", "Fill in all three values"))
+                              } else {
+                                  Actions.run(L("Personalizado", "Custom"), confirm = true) { Tweaks.applyDisplay(ww, hh, dd) }
+                              }
+                          }
+                          SecondaryAction(L("Guardar", "Save"), Icons.Rounded.Save, Modifier.weight(1f)) {
+                              if (w.toIntOrNull() == null || h.toIntOrNull() == null || d.toIntOrNull() == null) {
+                                  Actions.show(false, L("Completa los tres valores", "Fill in all three values"))
+                              } else saveName = "${w}x$h"
+                          }
+                      }
+                      Store.savedRes.forEach { r ->
+                          Row(verticalAlignment = Alignment.CenterVertically) {
+                              Text("💾 ${r.name}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                              Text("${r.w}x${r.h} · ${r.dpi}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                              IconButton(onClick = {
+                                  Actions.run(r.name, confirm = true) { Tweaks.applyDisplay(r.w, r.h, r.dpi) }
+                              }) { Icon(Icons.Rounded.PlayArrow, L("Aplicar", "Apply")) }
+                              IconButton(onClick = { Store.deleteSavedRes(r) }) { Icon(Icons.Rounded.Delete, L("Borrar", "Delete")) }
+                          }
+                      }
+                      Gap(8)
+                      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                          SecondaryAction(L("Física", "Physical"), Icons.Rounded.AspectRatio, Modifier.weight(1f)) {
+                              Actions.run(L("Resolución física", "Physical resolution")) { Tweaks.resetDisplay() }
+                          }
+                          PrimaryAction(L("Restaurar todo", "Restore all"), Icons.Rounded.Restore, Modifier.weight(1f)) {
+                              Actions.run(L("Restaurar", "Restore")) { Tweaks.restoreAll() }
+                          }
+                      }
+                      Note(L("Cada cambio de pantalla pide confirmación: si no tocas «Mantener» en 15 s, se revierte solo.",
+                          "Every display change asks for confirmation: if you don't tap «Keep» within 15 s, it reverts automatically."))
+                  }
+              }
+
+              saveName?.let { initial ->
+                  var name by remember(initial) { mutableStateOf(initial) }
+                  AlertDialog(
+                      onDismissRequest = { saveName = null },
+                      title = { Text(L("Guardar configuración", "Save configuration")) },
+                      text = { OutlinedTextField(name, { name = it.take(24) }, label = { Text(L("Nombre", "Name")) }, singleLine = true) },
+                      confirmButton = {
+                          TextButton(onClick = {
+                              Store.addSavedRes(SavedRes(name.ifBlank { initial }, w.toInt(), h.toInt(), d.toInt()))
+                              saveName = null
+                          }) { Text(L("Guardar", "Save")) }
+                      },
+                      dismissButton = { TextButton(onClick = { saveName = null }) { Text(L("Cancelar", "Cancel")) } },
+                  )
+              }
+          }
+
+          // ---------------- Frecuencia ----------------
+
+          @Composable
+          private fun RefreshTools() {
+              val ctx = LocalContext.current
+              val supported = remember { SystemInfo.supportedHz(ctx) }
+              val tick = rememberTicker(2000)
+              val now = remember(tick) { SystemInfo.refreshNow(ctx) }
+              SectionTitle(L("Frecuencia de actualización", "Refresh rate"))
+              GlowCard {
+                  InfoRow(L("Ahora", "Now"), "$now Hz", Source.REAL, Icons.Rounded.Speed)
+                  InfoRow(L("Soportadas", "Supported"), supported.joinToString(" · ") { "$it Hz" }, Source.REAL)
+                  Gap(6)
+                  FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                      supported.forEach { hz ->
+                          AssistChip(onClick = { Actions.run("$hz Hz") { Tweaks.setHz(hz) } },
+                              label = { Text(if (hz == supported.last()) "⚡ $hz Hz" else if (hz == 60) "🧊 60 Hz" else "$hz Hz") })
+                      }
+                      AssistChip(onClick = { Actions.run(L("Hz automático", "Auto Hz")) { Tweaks.autoHz() } },
+                          label = { Text(L("Automático", "Automatic")) })
+                  }
+                  Note(L("Más Hz = más fluidez pero más consumo y calor. 60 Hz ahorra batería.",
+                      "More Hz = smoother but more power and heat. 60 Hz saves battery."))
+              }
+          }
+
+          // ---------------- Modo concentración ----------------
+
+          @Composable
+          private fun FocusTools() {
+              var confirmKill by remember { mutableStateOf(false) }
+              SectionTitle(L("Partida", "Gaming session"))
+              GlowCard {
+                  Text(L("Modo concentración", "Focus mode"), style = MaterialTheme.typography.titleMedium)
+                  Text(L("Activa No molestar" + (if (Store.focusKill) " y cierra apps en segundo plano" else ""),
+                      "Turns on Do Not Disturb" + (if (Store.focusKill) " and closes background apps" else "")),
+                      style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  SwitchRow(L("Cerrar apps al activar", "Close apps when enabling"), null, Store.focusKill) { Store.setFocusKill(it) }
+                  Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                      PrimaryAction(L("Activar", "Enable"), Icons.Rounded.DoNotDisturbOn, Modifier.weight(1f)) {
+                          Actions.run(L("Modo concentración", "Focus mode")) {
+                              val a = Tweaks.setDnd(true)
+                              if (Store.focusKill) a + "\n" + Tweaks.killApps() else a
+                          }
+                      }
+                      SecondaryAction(L("Desactivar", "Disable"), Icons.Rounded.DoNotDisturbOff, Modifier.weight(1f)) {
+                          Actions.run(L("Modo concentración", "Focus mode")) { Tweaks.setDnd(false) }
+                      }
+                  }
+                  Gap(8)
+                  SecondaryAction(L("Cerrar apps en segundo plano", "Close background apps"), Icons.Rounded.DeleteSweep, Modifier.fillMaxWidth()) {
+                      confirmKill = true
+                  }
+              }
+              if (confirmKill) {
+                  AlertDialog(
+                      onDismissRequest = { confirmKill = false },
+                      title = { Text(L("¿Cerrar apps?", "Close apps?")) },
+                      text = { Text(L("Se forzará el cierre de todas las apps de terceros (música, mensajería, descargas…) excepto el teclado, el launcher y Shizuku. Podrías perder lo que no esté guardado.",
+                          "All third-party apps (music, chat, downloads…) will be force-stopped except keyboard, launcher and Shizuku. Unsaved work may be lost.")) },
+                      confirmButton = {
+                          TextButton(onClick = { confirmKill = false; Actions.run(L("Limpieza", "Cleanup")) { Tweaks.killApps() } }) {
+                              Text(L("Cerrar apps", "Close apps"))
+                          }
+                      },
+                      dismissButton = { TextButton(onClick = { confirmKill = false }) { Text(L("Cancelar", "Cancel")) } },
+                  )
+              }
+          }
+
+          // ---------------- Diagnóstico ----------------
+
+          private data class Check(val name: String, val ok: Boolean?, val detail: String)
+
+          @Composable
+          private fun Diagnostics() {
+              val ctx = LocalContext.current
+              val scope = rememberCoroutineScope()
+              var results by remember { mutableStateOf<List<Check>?>(null) }
+              var running by remember { mutableStateOf(false) }
+
+              SectionTitle(L("Diagnóstico y permisos", "Diagnostics & permissions"))
+              GlowCard {
+                  InfoRow("Shizuku", when (ShizukuManager.state) {
+                      ShizukuManager.State.READY -> L("Listo", "Ready")
+                      ShizukuManager.State.NO_PERMISSION -> L("Sin permiso", "No permission")
+                      ShizukuManager.State.NOT_RUNNING -> L("Detenido", "Stopped")
+                      ShizukuManager.State.NOT_INSTALLED -> L("No instalado", "Not installed")
+                  })
+                  InfoRow(L("Versión de Shizuku", "Shizuku version"), if (ShizukuManager.version > 0) "API ${ShizukuManager.version}" else "—")
+                  InfoRow(L("Modo", "Mode"), ShizukuManager.modeLabel)
+                  InfoRow(L("Canal de comandos", "Command channel"),
+                      if (ShizukuManager.serviceConnected) "UserService" else if (ShizukuManager.usingLegacy) L("Respaldo (v1.1)", "Fallback (v1.1)") else "—")
+                  ShizukuManager.lastError?.let { Note(it, Bad) }
+                  Gap(8)
+                  Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                      PrimaryAction(if (running) L("Probando…", "Testing…") else L("Ejecutar diagnóstico", "Run diagnostics"),
+                          Icons.Rounded.FactCheck, Modifier.weight(1f), enabled = !running) {
+                          running = true
+                          scope.launch {
+                              results = runDiagnostics(ctx)
+                              running = false
+                          }
+                      }
+                      SecondaryAction(L("Acceso de uso", "Usage access"), Icons.Rounded.BarChart, Modifier.weight(1f)) {
+                          ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                      }
+                  }
+                  results?.let { list ->
+                      Gap(8)
+                      list.forEach { c ->
+                          Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.Top) {
+                              Text(when (c.ok) { true -> "✅"; false -> "❌"; null -> "⚠️" })
+                              RowGap(8)
+                              Column {
+                                  Text(c.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                  Text(c.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+
+          /** Pruebas de solo lectura: no cambia ningún ajuste. */
+          private suspend fun runDiagnostics(ctx: android.content.Context): List<Check> {
+              val out = mutableListOf<Check>()
+              ShizukuManager.refresh()
+              out += Check(L("Shizuku instalado", "Shizuku installed"), ShizukuManager.isInstalled(), ShizukuManager.SHIZUKU_PKG)
+              val ready = ShizukuManager.state == ShizukuManager.State.READY
+              out += Check(L("Servicio y permiso", "Service & permission"), ready, ShizukuManager.state.name)
+              if (ready) {
+                  val id = runCatching { ShizukuManager.exec("id") }.getOrElse { it.message ?: "" }
+                  out += Check(L("Ejecutar comandos", "Run commands"), id.contains("uid="), id.take(80))
+                  val ds = runCatching { Tweaks.readDisplay() }
+                  out += Check(L("Leer resolución (wm)", "Read resolution (wm)"), ds.isSuccess,
+                      ds.getOrNull()?.let { "${it.physW}x${it.physH} · ${it.physDpi} dpi" } ?: ds.exceptionOrNull()?.message.orEmpty())
+                  val peak = runCatching { ShizukuManager.exec("settings get system peak_refresh_rate") }.getOrElse { "error" }
+                  out += Check(L("Leer ajustes del sistema", "Read system settings"), !peak.contains("rror"), "peak_refresh_rate = $peak")
+                  val perf = runCatching { ShizukuManager.exec("cmd power help 2>&1 | grep -c fixed-performance") }.getOrElse { "0" }
+                  out += Check(L("Modo rendimiento fijo", "Fixed performance mode"),
+                      if ((perf.trim().toIntOrNull() ?: 0) > 0) true else null,
+                      if ((perf.trim().toIntOrNull() ?: 0) > 0) L("Disponible", "Available") else L("Tu equipo no lo expone (el resto funciona)", "Not exposed by your device (everything else works)"))
+                  val dnd = runCatching { ShizukuManager.exec("settings get global zen_mode") }.getOrElse { "" }
+                  out += Check(L("Control de No molestar", "Do Not Disturb control"), dnd.trim().toIntOrNull() != null, "zen_mode = $dnd")
+              }
+              out += Check(L("Frecuencias de pantalla", "Refresh rates"), true, SystemInfo.supportedHz(ctx).joinToString(" · ") { "$it Hz" })
+              out += Check(L("Acceso de uso (automatización)", "Usage access (automation)"),
+                  if (GameWatcherService.hasUsageAccess(ctx)) true else null,
+                  if (GameWatcherService.hasUsageAccess(ctx)) L("Concedido", "Granted") else L("Solo necesario para la automatización", "Only needed for automation"))
+              out += Check(L("Estado térmico", "Thermal status"), if (SystemInfo.thermalStatus(ctx) != null) true else null, SystemInfo.thermalLabel(SystemInfo.thermalStatus(ctx)))
+              out += Check(L("Sistema", "System"), true, "${SystemInfo.deviceModel()} · ${SystemInfo.androidVersion()}")
+              return out
+          }
+
+          // ---------------- Historial ----------------
+
+          @Composable
+          private fun HistoryCard() {
+              var expanded by remember { mutableStateOf(false) }
+              val fmt = remember { SimpleDateFormat("dd/MM HH:mm:ss", Locale.getDefault()) }
+              SectionTitle(L("Historial de cambios", "Change history"))
+              GlowCard {
+                  if (Store.history.isEmpty()) {
+                      Text(L("Aún no hay cambios.", "No changes yet."), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  } else {
+                      val list = if (expanded) Store.history else Store.history.take(5)
+                      list.forEach { e ->
+                          Column(Modifier.padding(vertical = 5.dp)) {
+                              Row(verticalAlignment = Alignment.CenterVertically) {
+                                  Text(if (e.ok) "✅ " else "❌ ")
+                                  Text(e.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                  Text(fmt.format(Date(e.time)), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                              }
+                              if (e.detail.isNotBlank()) Text(e.detail, style = MaterialTheme.typography.bodySmall,
+                                  color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = if (expanded) 8 else 2)
+                          }
+                      }
+                      Row {
+                          TextButton(onClick = { expanded = !expanded }) {
+                              Text(if (expanded) L("Ver menos", "Show less") else L("Ver todo (${Store.history.size})", "Show all (${Store.history.size})"))
+                          }
+                          TextButton(onClick = { Store.clearHistory() }) { Text(L("Borrar", "Clear")) }
+                      }
+                  }
+              }
+          }
+          EOF
+
+          # ---------- app/src/main/res/drawable-v26/ic_launcher.xml ----------
+          cat > app/src/main/res/drawable-v26/ic_launcher.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_bg" />
+              <foreground android:drawable="@drawable/ic_launcher_fg" />
+          </adaptive-icon>
+          EOF
+
+          # ---------- app/src/main/res/drawable/ic_launcher.xml ----------
+          cat > app/src/main/res/drawable/ic_launcher.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="48dp" android:height="48dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#070B14"
+                  android:pathData="M54,4 A50,50 0 1,1 53.99,4 Z" />
+              <path android:fillColor="#2979FF"
+                  android:pathData="M60,26 L38,58 L52,58 L46,82 L70,48 L56,48 Z" />
+          </vector>
+          EOF
+
+          # ---------- app/src/main/res/drawable/ic_launcher_fg.xml ----------
+          cat > app/src/main/res/drawable/ic_launcher_fg.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#2979FF"
+                  android:pathData="M60,26 L38,58 L52,58 L46,82 L70,48 L56,48 Z" />
+              <path android:fillColor="#00E5FF"
+                  android:pathData="M60,26 L52,48 L56,48 Z" />
+          </vector>
+          EOF
+
+          # ---------- app/src/main/res/values/colors.xml ----------
+          cat > app/src/main/res/values/colors.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_bg">#070B14</color>
+          </resources>
+          EOF
+
+      - name: Compilar APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Turbo-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
